@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "wouter";
 import { Trophy, Medal, Clock3, RefreshCw, ShieldCheck, Flame, ListChecks, ChevronRight } from "lucide-react";
 import Layout from "@/components/Layout";
+import { useSeo } from "@/lib/seo";
 import { getStreakData } from "@/lib/streak";
 
 const BASE = import.meta.env.BASE_URL?.replace(/\/$/, "") ?? "";
@@ -31,6 +32,11 @@ function isLeaderboardRow(value: unknown): value is LeaderboardRow {
 }
 
 export default function LeaderboardPage() {
+  useSeo({
+    title: "Nursing Study Leaderboard — TNC Nursing Community",
+    description: "See the most consistent nursing exam aspirants. Track your study streak and climb the TNC Nursing study leaderboard.",
+    path: "/leaderboard",
+  });
   const [rows, setRows] = useState<LeaderboardRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);

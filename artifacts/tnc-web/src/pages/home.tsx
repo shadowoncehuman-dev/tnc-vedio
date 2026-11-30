@@ -4,6 +4,7 @@ import { useGetSliders, useGetCourses } from "@/lib/api-client";
 import { Video, FileText, Award, ChevronLeft, ChevronRight, ArrowRight, CheckCircle, Star, Flame, Brain, Zap, Sparkles, Stethoscope } from "lucide-react";
 import { motion } from "framer-motion";
 import Layout from "@/components/Layout";
+import { useSeo } from "@/lib/seo";
 import { getStreakData } from "@/lib/streak";
 import ContinueWatching from "@/components/ContinueWatching";
 import StreakCalendar from "@/components/StreakCalendar";
@@ -192,6 +193,11 @@ function CourseCard({ course }: { course: { id: number; rowId: string; name: str
 }
 
 export default function HomePage() {
+  useSeo({
+    title: "TNC Nursing Classes — Video Lectures, E-Notes & Test Series for NORCET, AIIMS & CHO",
+    description: "India's #1 nursing exam prep platform. Watch HD video lectures, download structured e-notes, and practice mock tests for NORCET, AIIMS, CHO, ESIC and all government nursing exams.",
+    path: "/",
+  });
   const { data: courses, isLoading: coursesLoading } = useGetCourses();
 
   const features = [

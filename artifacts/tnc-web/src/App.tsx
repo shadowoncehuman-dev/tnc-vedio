@@ -1,4 +1,4 @@
-import { Component, type ErrorInfo, type ReactNode, useState, useEffect } from "react";
+import { Component, type ErrorInfo, type ReactNode, useState, useEffect, lazy, Suspense } from "react";
 import { Switch, Route, Router as WouterRouter } from "wouter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -14,6 +14,7 @@ import SubjectDetailPage from "@/pages/subject-detail";
 import VideosPage from "@/pages/videos";
 import WatchedPage from "@/pages/watched";
 import RevisionPage from "@/pages/revision";
+const AnalyticsPage = lazy(() => import("@/pages/analytics"));
 import EnotesPage from "@/pages/enotes";
 import AdminPage from "@/pages/admin";
 import WatchPage from "@/pages/watch";
@@ -24,6 +25,7 @@ import BuyPage from "@/pages/buy";
 import WinterEffectsProvider, { useWinterEffects } from "@/components/WinterEffectsProvider";
 import WinterSnowfall from "@/components/WinterSnowfall";
 import PwaInstallPrompt from "@/components/PwaInstallPrompt";
+import ServiceWorkerUpdater from "@/components/ServiceWorkerUpdater";
 import { ApiError } from "@/lib/api-client/custom-fetch";
 import { initializeVisitorIdentity } from "@/lib/visitor-identity";
 import SiteLoginPage from "@/pages/site-login";
@@ -117,6 +119,7 @@ function Router() {
       <Route path="/videos"><ProtectedSitePage><VideosPage /></ProtectedSitePage></Route>
       <Route path="/watched"><ProtectedSitePage><WatchedPage /></ProtectedSitePage></Route>
       <Route path="/revision"><ProtectedSitePage><RevisionPage /></ProtectedSitePage></Route>
+      <Route path="/analytics"><ProtectedSitePage><Suspense fallback={<PageLoader />}><AnalyticsPage /></Suspense></ProtectedSitePage></Route>
       <Route path="/enotes"><ProtectedSitePage><EnotesPage /></ProtectedSitePage></Route>
       <Route path="/leaderboard"><ProtectedSitePage><LeaderboardPage /></ProtectedSitePage></Route>
       <Route path="/quiz"><ProtectedSitePage><RedirectToTests /></ProtectedSitePage></Route>
@@ -206,6 +209,7 @@ function App() {
           <SiteAuthProvider><WinterSiteRouter /></SiteAuthProvider>
           <Toaster />
           <PwaInstallPrompt />
+          <ServiceWorkerUpdater />
         </WinterEffectsProvider>
       </TooltipProvider>
     </QueryClientProvider>

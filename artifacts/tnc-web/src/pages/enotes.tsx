@@ -12,6 +12,7 @@ import {
   ArrowLeft, ArrowRight, Loader2, BookMarked,
 } from "lucide-react";
 import Layout from "@/components/Layout";
+import { useSeo } from "@/lib/seo";
 import { getUser } from "@/lib/auth";
 import { motion, AnimatePresence } from "framer-motion";
 import { BATCH_THUMBNAIL_URL } from "@/lib/course-media";
@@ -350,6 +351,11 @@ function RecentNotesList({
 
 // ─── Main page ────────────────────────────────────────────────────────────────
 export default function EnotesPage() {
+  useSeo({
+    title: "Nursing E-Notes PDF — NORCET, AIIMS & CHO Study Material",
+    description: "Download well-structured nursing e-notes and PDF study material for NORCET, AIIMS, CHO and ESIC exams. Topic-wise notes for fast revision.",
+    path: "/enotes",
+  });
   const user = getUser();
   const [search, setSearch] = useState("");
 

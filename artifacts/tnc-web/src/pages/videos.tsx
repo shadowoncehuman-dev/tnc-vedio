@@ -3,6 +3,7 @@ import { Link } from "wouter";
 import { useGetCourses, useGetPromoStatus, useGetUserPurchases, getGetUserPurchasesQueryKey } from "@/lib/api-client";
 import { Video, Lock, PlayCircle, Search, BookOpen, ChevronRight, ArrowRight, History, Trash2 } from "lucide-react";
 import Layout from "@/components/Layout";
+import { useSeo } from "@/lib/seo";
 import ContinueWatching from "@/components/ContinueWatching";
 import { getUser } from "@/lib/auth";
 import { clearWatchedVideos, getWatchedVideos, type WatchedVideo } from "@/lib/streak";
@@ -11,6 +12,11 @@ import CoursePrice from "@/components/CoursePrice";
 import { BATCH_THUMBNAIL_URL } from "@/lib/course-media";
 
 export default function VideosPage() {
+  useSeo({
+    title: "Nursing Video Lectures — NORCET, AIIMS & CHO Preparation",
+    description: "Watch HD nursing video lectures for NORCET, AIIMS, CHO and ESIC exams. Resume where you left off with continue watching and track your study streak.",
+    path: "/videos",
+  });
   const user = getUser();
   const [search, setSearch] = useState("");
   const [watchedVideos, setWatchedVideos] = useState<WatchedVideo[]>(getWatchedVideos);

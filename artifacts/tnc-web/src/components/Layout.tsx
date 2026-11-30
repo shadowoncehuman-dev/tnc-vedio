@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
-import { BookOpen, Video, FileText, Home, LogOut, Shield, Menu, X, ChevronRight, Brain, Trophy, Maximize2, Minimize2, MessageCircle, Send, History, Moon, Sun, Snowflake, ListChecks } from "lucide-react";
+import { BookOpen, Video, FileText, Home, LogOut, Shield, Menu, X, ChevronRight, Brain, Trophy, Maximize2, Minimize2, MessageCircle, Send, History, Moon, Sun, Snowflake, ListChecks, BarChart3 } from "lucide-react";
 import { getUser, isAdmin, clearAdminToken } from "@/lib/auth";
 import { getTelegramUser, isTelegramWebApp, openExternalLink, openTelegramLink } from "@/lib/telegram";
 import TncLoginPrompt from "@/components/TncLoginPrompt";
@@ -25,6 +25,7 @@ const navItems: NavItem[] = [
   { path: "/videos", label: "Videos", icon: Video },
   { path: "/watched", label: "Watched", icon: History },
   { path: "/revision", label: "Revision", icon: ListChecks },
+  { path: "/analytics", label: "Analytics", icon: BarChart3 },
   { path: "/quiz", label: "Tests", icon: Brain, external: TEST_SITE_URL },
   { path: "/enotes", label: "E-Notes", icon: FileText },
   { path: "/leaderboard", label: "Leaderboard", icon: Trophy },
@@ -441,10 +442,10 @@ export default function Layout({ children }: LayoutProps) {
       )}
 
       {/* Mobile Bottom Tabs */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t shadow-lg z-40 flex" style={{ backgroundColor: "hsl(var(--card))" }}>
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t shadow-lg z-40 flex overflow-x-auto" style={{ backgroundColor: "hsl(var(--card))" }}>
         {navItems.map(({ path, label, icon: Icon, external }) => {
           const active = !external && (location === path || (path !== "/" && location.startsWith(path)));
-          const baseClass = `flex-1 flex flex-col items-center justify-center py-2 text-xs font-medium transition-colors ${
+          const baseClass = `flex-1 min-w-[64px] flex flex-col items-center justify-center py-2 text-xs font-medium transition-colors ${
             active ? "text-blue-600" : "text-gray-500"
           }`;
           if (external) {

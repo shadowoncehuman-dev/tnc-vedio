@@ -3,6 +3,7 @@ import { Link } from "wouter";
 import { BookOpen, Lock, Unlock, ArrowRight, Search, Heart, Flame } from "lucide-react";
 import { useState, useEffect } from "react";
 import Layout from "@/components/Layout";
+import { useSeo } from "@/lib/seo";
 import { getUser } from "@/lib/auth";
 import { motion } from "framer-motion";
 import { toggleFavorite, getFavorites } from "@/lib/streak";
@@ -19,6 +20,11 @@ function isNewCourse(createdAt: string | undefined | null): boolean {
 }
 
 export default function CoursesPage() {
+  useSeo({
+    title: "Nursing Courses — NORCET, AIIMS, CHO & ESIC Exam Preparation",
+    description: "Browse nursing courses with HD video lectures and e-notes for NORCET, AIIMS, CHO, ESIC and state nursing exams. Find the right batch for your preparation.",
+    path: "/courses",
+  });
   const user = getUser();
   const [search, setSearch] = useState("");
   const [tab, setTab] = useState<"all" | "favorites">("all");

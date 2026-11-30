@@ -13,6 +13,12 @@ Disallow: /api/
 Disallow: /pdf/
 Disallow: /watch/
 Disallow: /buy
+Disallow: /watched
+Disallow: /revision
+Disallow: /analytics
+Disallow: /login
+Disallow: /auth/
+Disallow: /oauth/
 
 # Crawl-delay for respectful crawling
 Crawl-delay: 10

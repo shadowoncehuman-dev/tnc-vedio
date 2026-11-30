@@ -39,11 +39,13 @@
   ],
   "cleanupFiles": [
     "node_modules",
+    "public",
     "artifacts/api-server/dist",
     "artifacts/tnc-web/dist",
     "artifacts/mockup-sandbox/dist",
     "artifacts/api-server/.tsbuildinfo",
     "artifacts/tnc-web/.tsbuildinfo",
+    "artifacts/mockup-sandbox/.tsbuildinfo",
     "lib/api-client-react/tsconfig.tsbuildinfo",
     "lib/api-zod/tsconfig.tsbuildinfo",
     "lib/db/tsconfig.tsbuildinfo",

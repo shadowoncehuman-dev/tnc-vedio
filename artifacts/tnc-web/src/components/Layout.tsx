@@ -13,7 +13,7 @@ interface LayoutProps {
 }
 
 const SUPPORT_URL = "https://t.me/testsagarbot";
-const CHANNEL_URL = "https://t.me/+PFYU0-GcVGswNTBl";
+const CHANNEL_URL = "https://t.me/+f2GTeztJ1qcxMWNl";
 const TEST_SITE_URL = "https://test.tncnursing.site/tnc-tests/";
 
 type NavItem =
@@ -420,10 +420,10 @@ export default function Layout({ children }: LayoutProps) {
         <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/65 px-4 py-6" role="dialog" aria-modal="true" aria-labelledby="channel-join-title" data-testid="channel-join-modal">
           <div className="relative w-full max-w-sm rounded-2xl border border-sky-100 bg-white p-6 text-center shadow-2xl">
             <div className="mx-auto mb-4 h-36 w-36 overflow-hidden rounded-2xl border border-gray-200 bg-black shadow-sm">
-              <img src={`${BASE}/dark-logo-1.jpg`} alt="TNC channel logo" className="h-full w-full object-cover" />
+              <img src={`${BASE}/dark-logo-1.jpg`} alt="Zxkai Community logo" className="h-full w-full object-cover" />
             </div>
-            <h2 id="channel-join-title" className="text-xl font-black text-gray-900">Join our Telegram channel</h2>
-            <p className="mt-2 text-sm leading-6 text-gray-500">Join the TNC Nursing channel to continue. Get course announcements and study updates there.</p>
+            <h2 id="channel-join-title" className="text-xl font-black text-gray-900">Join Zxkai Community</h2>
+            <p className="mt-2 text-sm leading-6 text-gray-500">Stay connected with Zxkai. Join our official Telegram channel for the latest updates, announcements and important information.</p>
             <a
               href={CHANNEL_URL}
               onClick={handleJoinChannel}
@@ -433,7 +433,7 @@ export default function Layout({ children }: LayoutProps) {
               data-testid="btn-join-telegram-channel"
             >
               <Send size={16} />
-              Join Channel
+              Join Telegram Channel
             </a>
           </div>
         </div>

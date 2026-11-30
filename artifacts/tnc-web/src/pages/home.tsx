@@ -5,6 +5,8 @@ import { Video, FileText, Award, ChevronLeft, ChevronRight, ArrowRight, CheckCir
 import { motion } from "framer-motion";
 import Layout from "@/components/Layout";
 import { getStreakData } from "@/lib/streak";
+import ContinueWatching from "@/components/ContinueWatching";
+import StreakCalendar from "@/components/StreakCalendar";
 import { getUser } from "@/lib/auth";
 import CoursePrice from "@/components/CoursePrice";
 import { BATCH_THUMBNAIL_URL } from "@/lib/course-media";
@@ -207,6 +209,12 @@ export default function HomePage() {
     <Layout>
       <SliderCarousel />
       <StreakWidget />
+      <div className="mx-4 my-6 max-w-5xl md:mx-auto">
+        <ContinueWatching />
+        <div className="mt-6 rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
+          <StreakCalendar />
+        </div>
+      </div>
 
       {/* Editorial hero */}
       <section className="tnc-hero-gradient overflow-hidden px-4 py-14 text-white md:py-20">

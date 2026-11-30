@@ -1,5 +1,6 @@
 const STREAK_KEY = "tnc_streak";
 const FAVORITES_KEY = "tnc_favorites";
+const PROGRESS_KEY = "tnc_video_progress";
 
 function notifyActivityUpdated() {
   window.dispatchEvent(new Event("tnc-site-activity-updated"));
@@ -266,3 +267,98 @@ export function isFavorite(type: "courses" | "quizzes", id: string): boolean {
 export function getFavorites(type: "courses" | "quizzes"): string[] {
   return loadFavs()[type];
 }
+
+export interface VideoProgress {
+  sessionId: string;
+  seconds: number;
+  duration: number;
+  updatedAt: string;
+  title: string;
+  courseId: string | null;
+}
+
+function loadProgress(): Record<string, VideoProgress> {
+  try {
+    const raw = localStorage.getItem(PROGRESS_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, VideoProgress>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveProgress(data: Record<string, VideoProgress>) {
+  try {
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify(data));
+  } catch {}
+}
+
+export function saveVideoProgress(
+  sessionId: string,
+  seconds: number,
+  duration: number,
+  details?: { title?: string; courseId?: string | null },
+) {
+  if (!sessionId || !Number.isFinite(seconds) || seconds <= 0) return;
+  const data = loadProgress();
+  const existing = data[sessionId];
+  data[sessionId] = {
+    sessionId,
+    seconds: Math.max(0, Math.floor(seconds)),
+    duration: Number.isFinite(duration) && duration > 0 ? Math.floor(duration) : existing?.duration ?? 0,
+    updatedAt: new Date().toISOString(),
+    title: details?.title || existing?.title || sessionId,
+    courseId: details?.courseId ?? existing?.courseId ?? null,
+  };
+  saveProgress(data);
+}
+
+export function getVideoProgress(sessionId: string): VideoProgress | null {
+  if (!sessionId) return null;
+  return loadProgress()[sessionId] ?? null;
+}
+
+export function clearVideoProgress(sessionId?: string) {
+  if (!sessionId) {
+    saveProgress({});
+    return;
+  }
+  const data = loadProgress();
+  delete data[sessionId];
+  saveProgress(data);
+}
+
+export function getContinueWatching(limit = 6): VideoProgress[] {
+  const completed = load().completedLectures;
+  return Object.values(loadProgress())
+    .filter((item) => {
+      if (completed[item.sessionId]) return false;
+      if (item.duration > 0 && item.seconds / item.duration >= 0.95) return false;
+      return item.seconds >= 15;
+    })
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, limit);
+}
+
+export function getActivityCounts(): Record<string, number> {
+  const data = load();
+  const counts: Record<string, number> = {};
+  for (const [date, ids] of Object.entries(data.completedVideos)) {
+    counts[date] = (counts[date] ?? 0) + ids.length;
+  }
+  for (const [date, ids] of Object.entries(data.completedQuizzes)) {
+    counts[date] = (counts[date] ?? 0) + ids.length;
+  }
+  for (const lecture of Object.values(data.completedLectures)) {
+    const date = lecture.completedAt.slice(0, 10);
+    counts[date] = (counts[date] ?? 0) + 1;
+  }
+  return counts;
+}
+
+export function getIncompleteLectures(): WatchedVideo[] {
+  const completed = load().completedLectures;
+  return Object.values(load().watchedVideos)
+    .filter((video) => !completed[video.sessionId])
+    .sort((a, b) => b.watchedAt.localeCompare(a.watchedAt));
+}
+

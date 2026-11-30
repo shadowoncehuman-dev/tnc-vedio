@@ -3,8 +3,9 @@ import { useEffect, useRef, useState } from "react";
 import { useGetSession, useGetPromoStatus, useGetUserPurchases, getGetUserPurchasesQueryKey, useListSessions, getListSessionsQueryKey } from "@/lib/api-client";
 import { ArrowLeft, Lock, Video, FileText, AlertCircle, ChevronRight, PlayCircle, Loader2, Maximize, Settings, Volume2, Clock, X, SkipBack, SkipForward, VolumeX, Volume1, RotateCw, RotateCcw, CheckCircle2 } from "lucide-react";
 import Layout from "@/components/Layout";
+import StudyToolsPanel from "@/components/StudyToolsPanel";
 import { getUser } from "@/lib/auth";
-import { isVideoCompleted, markVideoWatched, toggleVideoCompleted } from "@/lib/streak";
+import { isVideoCompleted, markVideoWatched, toggleVideoCompleted, getVideoProgress, saveVideoProgress } from "@/lib/streak";
 import { getTelegramUser } from "@/lib/telegram";
 import { useSiteAuth } from "@/components/SiteAuthProvider";
 import { withMediaAccessToken } from "@/lib/supabase";
@@ -41,9 +42,23 @@ function formatTime(seconds: number): string {
   return `${minutes}:${secs.toString().padStart(2, '0')}`;
 }
 
-function HlsPlayer({ src, sessionId }: { src: string; sessionId?: string }) {
+function HlsPlayer({
+  src,
+  sessionId,
+  title,
+  courseId,
+  getCurrentTimeRef,
+}: {
+  src: string;
+  sessionId?: string;
+  title?: string;
+  courseId?: string | null;
+  getCurrentTimeRef?: { current: number };
+}) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const retryRef = useRef<() => void>(() => {});
+  const lastSaveRef = useRef(0);
+  const restoredRef = useRef(false);
   const [error, setError] = useState(false);
   const [buffering, setBuffering] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
@@ -82,8 +97,38 @@ function HlsPlayer({ src, sessionId }: { src: string; sessionId?: string }) {
       setBuffering(false);
       recoveryAttempts = 0;
     };
-    const onTimeUpdate = () => setCurrentTime(video.currentTime);
-    const onLoadedMetadata = () => setDuration(video.duration);
+    const persist = () => {
+      if (!sessionId) return;
+      const video = videoRef.current;
+      if (!video || !Number.isFinite(video.currentTime)) return;
+      saveVideoProgress(sessionId, video.currentTime, video.duration, { title, courseId: courseId ?? null });
+    };
+    const onTimeUpdate = () => {
+      setCurrentTime(video.currentTime);
+      if (getCurrentTimeRef) getCurrentTimeRef.current = video.currentTime;
+      if (sessionId) {
+        const now = Date.now();
+        if (now - lastSaveRef.current > 5000) {
+          lastSaveRef.current = now;
+          persist();
+        }
+      }
+    };
+    const onLoadedMetadata = () => {
+      setDuration(video.duration);
+      if (sessionId && !restoredRef.current) {
+        restoredRef.current = true;
+        const saved = getVideoProgress(sessionId);
+        if (saved && saved.seconds > 5 && (!video.duration || saved.seconds < video.duration - 10)) {
+          try {
+            video.currentTime = saved.seconds;
+          } catch {
+            // Ignore restore failures for unsupported streams.
+          }
+        }
+      }
+    };
+    const onPause = () => persist();
     const onVideoError = () => setError(true);
     const onVolumeChange = () => {
       setIsMuted(video.muted);
@@ -95,6 +140,7 @@ function HlsPlayer({ src, sessionId }: { src: string; sessionId?: string }) {
     video.addEventListener("playing", onPlaying);
     video.addEventListener("timeupdate", onTimeUpdate);
     video.addEventListener("loadedmetadata", onLoadedMetadata);
+    video.addEventListener("pause", onPause);
     video.addEventListener("volumechange", onVolumeChange);
 
     retryRef.current = retryPlayback;
@@ -166,17 +212,19 @@ function HlsPlayer({ src, sessionId }: { src: string; sessionId?: string }) {
 
     return () => {
       cancelled = true;
+      persist();
       retryRef.current = () => {};
       video.removeEventListener("canplay", onCanPlay);
       video.removeEventListener("waiting", onWaiting);
       video.removeEventListener("playing", onPlaying);
       video.removeEventListener("timeupdate", onTimeUpdate);
       video.removeEventListener("loadedmetadata", onLoadedMetadata);
+      video.removeEventListener("pause", onPause);
       video.removeEventListener("volumechange", onVolumeChange);
       video.removeEventListener("error", onVideoError);
       cleanup?.();
     };
-  }, [src, sessionId]);
+  }, [src, sessionId, title, courseId]);
 
   const handleRewind = () => {
     if (videoRef.current) {
@@ -465,12 +513,21 @@ type LectureSession = {
   videoUrl?: string | null;
   contentType?: string;
   title: string;
+  courseId?: string | null;
   firebaseId?: string | null;
   videoProvider?: string | null;
   videoId?: string | null;
 };
 
-function LecturePlayer({ session, sessionId }: { session: LectureSession; sessionId: string }) {
+function LecturePlayer({
+  session,
+  sessionId,
+  getCurrentTimeRef,
+}: {
+  session: LectureSession;
+  sessionId: string;
+  getCurrentTimeRef?: { current: number };
+}) {
   const provider = resolveVideoProvider(session);
   const videoUrl = session.videoUrl;
 
@@ -480,7 +537,13 @@ function LecturePlayer({ session, sessionId }: { session: LectureSession; sessio
     // handles native playback plus HLS via hls.js).
     return (
       <div className="bg-black rounded-2xl overflow-hidden shadow-2xl">
-        <HlsPlayer src={videoUrl.startsWith("/api/") ? getApiUrl(videoUrl) : videoUrl} sessionId={sessionId} />
+        <HlsPlayer
+          src={videoUrl.startsWith("/api/") ? getApiUrl(videoUrl) : videoUrl}
+          sessionId={sessionId}
+          title={session.title}
+          courseId={session.courseId ?? null}
+          getCurrentTimeRef={getCurrentTimeRef}
+        />
       </div>
     );
   }
@@ -560,6 +623,7 @@ export default function WatchPage() {
   const { sessionId } = useParams<{ sessionId: string }>();
   const user = getUser();
   const { session: googleSession } = useSiteAuth();
+  const playerTimeRef = useRef(0);
   const [isCompleted, setIsCompleted] = useState(() => Boolean(sessionId && isVideoCompleted(sessionId)));
 
   const { data: session, isLoading } = useGetSession(sessionId ?? "");
@@ -675,7 +739,7 @@ export default function WatchPage() {
                 {isVideoContent ? (
                   <div className="relative">
                     {isVideoContent ? (
-                      <LecturePlayer session={session} sessionId={sessionId ?? ""} />
+                      <LecturePlayer session={session} sessionId={sessionId ?? ""} getCurrentTimeRef={playerTimeRef} />
                     ) : (
                       <NoContentCard title={session.title} />
                     )}
@@ -718,6 +782,13 @@ export default function WatchPage() {
                     )}
                   </div>
                 )}
+
+                <StudyToolsPanel
+                  sessionId={sessionId ?? ""}
+                  sessionTitle={session.title}
+                  courseId={session.courseId ?? null}
+                  getCurrentTime={() => playerTimeRef.current}
+                />
               </div>
             )}
           </div>

@@ -5,7 +5,8 @@ import Layout from "@/components/Layout";
 import { getUser } from "@/lib/auth";
 import { useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { toggleFavorite, isFavorite, markCourseVisited } from "@/lib/streak";
+import { toggleFavorite, isFavorite, markCourseVisited, getStreakData } from "@/lib/streak";
+import CourseProgressRing from "@/components/CourseProgressRing";
 import StudyEmptyState from "@/components/StudyEmptyState";
 import { customFetch } from "@/lib/api-client";
 import { BATCH_THUMBNAIL_URL } from "@/lib/course-media";
@@ -141,6 +142,23 @@ export default function CourseDetailPage() {
       )}
 
       <div className="max-w-4xl mx-auto px-4 py-8">
+        {!subjectsLoading && !subjectsError && subjects.length > 0 && (() => {
+          const completedForCourse = Object.values(getStreakData().completedLectures).filter(
+            (lecture) => lecture.courseId === courseId,
+          ).length;
+          const totalLessons = subjects.reduce((sum, subject) => sum + (subject.totalCount ?? 0), 0);
+          return (
+            <div className="mb-5 flex items-center gap-4 rounded-xl border border-gray-100 bg-white p-4 shadow-sm">
+              <CourseProgressRing completed={completedForCourse} total={totalLessons} size={54} />
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-gray-900">Your progress</p>
+                <p className="text-xs text-gray-500">
+                  {completedForCourse} of {totalLessons} lessons completed in this course
+                </p>
+              </div>
+            </div>
+          );
+        })()}
         {subjectsLoading ? (
           <div className="grid gap-3 sm:grid-cols-2">
             {[1, 2, 3, 4].map((item) => <div key={item} className="h-28 rounded-xl skeleton" />)}

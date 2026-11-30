@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
-import { BookOpen, Video, FileText, Home, LogOut, Shield, Menu, X, ChevronRight, Brain, Trophy, Maximize2, Minimize2, MessageCircle, Send, History, Moon, Sun, Snowflake } from "lucide-react";
+import { BookOpen, Video, FileText, Home, LogOut, Shield, Menu, X, ChevronRight, Brain, Trophy, Maximize2, Minimize2, MessageCircle, Send, History, Moon, Sun, Snowflake, ListChecks } from "lucide-react";
 import { getUser, isAdmin, clearAdminToken } from "@/lib/auth";
 import { getTelegramUser, isTelegramWebApp, openExternalLink, openTelegramLink } from "@/lib/telegram";
 import TncLoginPrompt from "@/components/TncLoginPrompt";
@@ -24,6 +24,7 @@ const navItems: NavItem[] = [
   { path: "/", label: "Home", icon: Home },
   { path: "/videos", label: "Videos", icon: Video },
   { path: "/watched", label: "Watched", icon: History },
+  { path: "/revision", label: "Revision", icon: ListChecks },
   { path: "/quiz", label: "Tests", icon: Brain, external: TEST_SITE_URL },
   { path: "/enotes", label: "E-Notes", icon: FileText },
   { path: "/leaderboard", label: "Leaderboard", icon: Trophy },

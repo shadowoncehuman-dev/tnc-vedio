@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
-import { Trophy, Medal, Clock3, RefreshCw, ShieldCheck } from "lucide-react";
+import { Link } from "wouter";
+import { Trophy, Medal, Clock3, RefreshCw, ShieldCheck, Flame, ListChecks, ChevronRight } from "lucide-react";
 import Layout from "@/components/Layout";
+import { getStreakData } from "@/lib/streak";
 
 const BASE = import.meta.env.BASE_URL?.replace(/\/$/, "") ?? "";
 const FEATURED_VISITOR_ROW_ID = "web_fp_v2_5363fd62d30899e6bbb8f15b1eb619f7";
@@ -34,6 +36,18 @@ export default function LeaderboardPage() {
   const [error, setError] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [streak, setStreak] = useState(() => getStreakData());
+
+  useEffect(() => {
+    const refreshStreak = () => setStreak(getStreakData());
+    refreshStreak();
+    window.addEventListener("tnc-watched-videos-updated", refreshStreak);
+    window.addEventListener("storage", refreshStreak);
+    return () => {
+      window.removeEventListener("tnc-watched-videos-updated", refreshStreak);
+      window.removeEventListener("storage", refreshStreak);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -84,6 +98,29 @@ export default function LeaderboardPage() {
         </div>
       </div>
       <div className="max-w-3xl mx-auto px-4 py-8">
+        <div className="mb-5 overflow-hidden rounded-2xl border border-amber-100 bg-gradient-to-r from-amber-50 to-orange-50 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-100 text-amber-700"><Flame size={22} /></div>
+              <div>
+                <p className="text-lg font-black text-gray-900">
+                  {streak.currentStreak} day{streak.currentStreak === 1 ? "" : "s"} streak
+                </p>
+                <p className="text-xs text-gray-600">
+                  {streak.currentStreak === 0
+                    ? "Start studying today to begin your streak."
+                    : `Best ${streak.longestStreak} days · ${streak.todayVideos + streak.todayQuizzes} activities today`}
+                </p>
+              </div>
+            </div>
+            <Link
+              href="/revision"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-2 text-xs font-semibold text-white hover:bg-amber-700"
+            >
+              <ListChecks size={14} /> Open study plan <ChevronRight size={13} />
+            </Link>
+          </div>
+        </div>
         {loading ? (
           <div className="space-y-3">
             {[1, 2, 3, 4, 5].map((item) => <div key={item} className="h-16 skeleton rounded-2xl" />)}

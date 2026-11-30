@@ -21,31 +21,78 @@
       "purpose": "any maskable"
     }
   ],
-  "categories": ["education", "medical"],
+  "categories": [
+    "education",
+    "medical"
+  ],
   "lang": "en-IN",
   "dir": "ltr",
   "prefer_related_applications": false,
   "shortcuts": [
     {
+      "name": "Continue studying",
+      "short_name": "Watched",
+      "description": "Resume your recent lectures",
+      "url": "/watched",
+      "icons": [
+        {
+          "src": "/pwa-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
       "name": "Courses",
       "short_name": "Courses",
       "description": "Browse all nursing courses",
       "url": "/courses",
-      "icons": [{ "src": "/pwa-192.png", "sizes": "192x192", "type": "image/png" }]
+      "icons": [
+        {
+          "src": "/pwa-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Revision plan",
+      "short_name": "Revision",
+      "description": "Revise incomplete lectures",
+      "url": "/revision",
+      "icons": [
+        {
+          "src": "/pwa-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
     },
     {
       "name": "E-Notes",
       "short_name": "E-Notes",
       "description": "Access PDF study notes",
       "url": "/enotes",
-      "icons": [{ "src": "/pwa-192.png", "sizes": "192x192", "type": "image/png" }]
+      "icons": [
+        {
+          "src": "/pwa-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
     },
     {
       "name": "Test Series",
       "short_name": "Tests",
       "description": "Practice mock tests",
       "url": "/quiz",
-      "icons": [{ "src": "/pwa-192.png", "sizes": "192x192", "type": "image/png" }]
+      "icons": [
+        {
+          "src": "/pwa-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
     }
   ]
 }

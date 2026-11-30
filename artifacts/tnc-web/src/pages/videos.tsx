@@ -3,6 +3,7 @@ import { Link } from "wouter";
 import { useGetCourses, useGetPromoStatus, useGetUserPurchases, getGetUserPurchasesQueryKey } from "@/lib/api-client";
 import { Video, Lock, PlayCircle, Search, BookOpen, ChevronRight, ArrowRight, History, Trash2 } from "lucide-react";
 import Layout from "@/components/Layout";
+import ContinueWatching from "@/components/ContinueWatching";
 import { getUser } from "@/lib/auth";
 import { clearWatchedVideos, getWatchedVideos, type WatchedVideo } from "@/lib/streak";
 import { motion } from "framer-motion";
@@ -74,6 +75,7 @@ export default function VideosPage() {
       </div>
 
       <div className="max-w-5xl mx-auto px-4 py-8">
+        <ContinueWatching className="mb-9" />
         {watchedVideos.length > 0 && (
           <section className="mb-9" aria-labelledby="recently-watched-title">
             <div className="mb-4 flex items-center justify-between gap-3">

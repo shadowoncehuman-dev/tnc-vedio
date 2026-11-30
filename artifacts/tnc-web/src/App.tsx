@@ -13,6 +13,7 @@ import CourseDetailPage from "@/pages/course-detail";
 import SubjectDetailPage from "@/pages/subject-detail";
 import VideosPage from "@/pages/videos";
 import WatchedPage from "@/pages/watched";
+import RevisionPage from "@/pages/revision";
 import EnotesPage from "@/pages/enotes";
 import AdminPage from "@/pages/admin";
 import WatchPage from "@/pages/watch";
@@ -22,6 +23,7 @@ import LeaderboardPage from "@/pages/leaderboard";
 import BuyPage from "@/pages/buy";
 import WinterEffectsProvider, { useWinterEffects } from "@/components/WinterEffectsProvider";
 import WinterSnowfall from "@/components/WinterSnowfall";
+import PwaInstallPrompt from "@/components/PwaInstallPrompt";
 import { ApiError } from "@/lib/api-client/custom-fetch";
 import { initializeVisitorIdentity } from "@/lib/visitor-identity";
 import SiteLoginPage from "@/pages/site-login";
@@ -114,6 +116,7 @@ function Router() {
       <Route path="/courses/:courseId"><ProtectedSitePage><CourseDetailPage /></ProtectedSitePage></Route>
       <Route path="/videos"><ProtectedSitePage><VideosPage /></ProtectedSitePage></Route>
       <Route path="/watched"><ProtectedSitePage><WatchedPage /></ProtectedSitePage></Route>
+      <Route path="/revision"><ProtectedSitePage><RevisionPage /></ProtectedSitePage></Route>
       <Route path="/enotes"><ProtectedSitePage><EnotesPage /></ProtectedSitePage></Route>
       <Route path="/leaderboard"><ProtectedSitePage><LeaderboardPage /></ProtectedSitePage></Route>
       <Route path="/quiz"><ProtectedSitePage><RedirectToTests /></ProtectedSitePage></Route>
@@ -202,6 +205,7 @@ function App() {
         <WinterEffectsProvider>
           <SiteAuthProvider><WinterSiteRouter /></SiteAuthProvider>
           <Toaster />
+          <PwaInstallPrompt />
         </WinterEffectsProvider>
       </TooltipProvider>
     </QueryClientProvider>

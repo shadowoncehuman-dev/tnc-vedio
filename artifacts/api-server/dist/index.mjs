@@ -64001,6 +64001,9 @@ async function readSharedSessionStatus() {
   }
   if (sessionRead) return sessionRead;
   sessionRead = (async () => {
+    if (!isSupabaseConfigured()) {
+      return { session: null, reason: "missing" };
+    }
     const rows = await supabaseRequest(
       `tnc_shared_session?select=id,token,expires_at&id=eq.${SHARED_SESSION_ID}&limit=1`
     );
@@ -65347,8 +65350,14 @@ function parseQuestion(row) {
 }
 router3.get("/courses", async (_req, res) => {
   try {
-    const data = await tncProtectedRequest("fe_co");
-    const courses = Array.isArray(data) ? data.map(parseCourse) : [];
+    let data;
+    try {
+      data = await tncProtectedRequest("fe_co");
+    } catch (err) {
+      if (!(err instanceof TncLoginRequiredError)) throw err;
+      data = await tncOptionalAuthRequest("fe_co");
+    }
+    const courses = tncRows(data).map(parseCourse);
     courses.sort((a, b) => {
       const aTime = String(a.createdAt ?? "");
       const bTime = String(b.createdAt ?? "");
@@ -65551,11 +65560,7 @@ router3.get("/notes", requireApprovedSiteUser, async (req, res) => {
     } else {
       data = await tncProtectedRequest("fe", { json: "*" }, { sch: "t_ch", cond: {}, limit: 1e3 });
     }
-    if (!Array.isArray(data)) {
-      res.json([]);
-      return;
-    }
-    const sessions = data.map((row) => {
+    const sessions = tncRows(data).map((row) => {
       const session = parseChapter(row);
       const subject = resolveChapterSubject(row, courseSubjects);
       return subject ? { ...session, subjectId: subject.rowId } : session;
@@ -65589,15 +65594,11 @@ router3.get("/sessions", requireApprovedSiteUser, async (req, res) => {
       data = await tncProtectedRequest("fe", { json: "*" }, { sch: "t_ch", cond: {}, limit: 1e3 });
     }
     const requestedSubjectId = typeof subjectId === "string" ? subjectId.trim() : "";
-    if (!Array.isArray(data)) {
-      res.json(courseId ? [] : { sessions: [], total: 0 });
-      return;
-    }
-    const courseSubjects = Array.isArray(subjectData) ? subjectData.map((row) => ({
+    const courseSubjects = tncRows(subjectData).map((row) => ({
       rowId: String(row.row_id ?? "").trim(),
       name: String(recordJson(row.json)._na ?? "").trim()
-    })).filter((subject) => subject.rowId && subject.name) : [];
-    let sessions = data.map((row) => {
+    })).filter((subject) => subject.rowId && subject.name);
+    let sessions = tncRows(data).map((row) => {
       const session = parseChapter(row);
       const subject = resolveChapterSubject(row, courseSubjects);
       return subject ? { ...session, subjectId: subject.rowId } : session;
@@ -65651,8 +65652,8 @@ router3.get("/sessions", requireApprovedSiteUser, async (req, res) => {
 router3.get("/sessions/:rowId", requireApprovedSiteUser, async (req, res) => {
   try {
     const { rowId } = req.params;
-    const data = await tncProtectedRequest("fe", { json: "*" }, { sch: "t_ch", cond: { "(row_id)": [rowId] } });
-    if (!Array.isArray(data) || data.length === 0) {
+    const data = tncRows(await tncProtectedRequest("fe", { json: "*" }, { sch: "t_ch", cond: { "(row_id)": [rowId] } }));
+    if (data.length === 0) {
       res.status(404).json({ error: "Session not found" });
       return;
     }
@@ -65674,11 +65675,11 @@ router3.get("/search", requireApprovedSiteUser, async (req, res) => {
       tncProtectedRequest("fe_co"),
       tncProtectedRequest("fe_ex")
     ]);
-    const courses = Array.isArray(coursesData) ? coursesData.map(parseCourse).filter((c) => String(c.name).toLowerCase().includes(q)).slice(0, 10) : [];
-    const quizzes = Array.isArray(quizzesData) ? quizzesData.filter((row) => {
+    const courses = tncRows(coursesData).map(parseCourse).filter((c) => String(c.name).toLowerCase().includes(q)).slice(0, 10);
+    const quizzes = tncRows(quizzesData).filter((row) => {
       const json = typeof row.json === "string" ? JSON.parse(row.json) : row.json ?? {};
       return String(json._ex_na ?? "").toLowerCase().includes(q);
-    }).map(parseExam).slice(0, 10) : [];
+    }).map(parseExam).slice(0, 10);
     res.json({ courses, sessions: [], quizzes });
   } catch (err) {
     if (sendTncLoginRequired(res, err)) return;
@@ -65695,7 +65696,7 @@ router3.get("/sliders", async (_req, res) => {
       data: { json: "*" },
       cond: {}
     });
-    res.json(Array.isArray(data) ? data.map(parseSlider) : []);
+    res.json(tncRows(data).map(parseSlider));
   } catch (err) {
     logger.error({ err }, "Failed to fetch sliders");
     res.status(500).json({ error: "Failed to fetch sliders" });
@@ -65805,12 +65806,8 @@ router3.get("/purchases/:userId", async (req, res) => {
       data: { json: "*" },
       cond: { us_refid: req.params.userId }
     });
-    if (!Array.isArray(data)) {
-      res.json([]);
-      return;
-    }
     res.json(
-      data.map((row) => {
+      tncRows(data).map((row) => {
         const json = row.json ?? {};
         return {
           id: row.id,
@@ -65901,8 +65898,8 @@ router3.get("/admin/stats", async (_req, res) => {
       crmQuery({ fn: "common_fn", se: "fe", sch: "t_cu", data: { json: "*" }, cond: {} }),
       getStats()
     ]);
-    const courses = Array.isArray(coursesData) ? coursesData : [];
-    const purchases = Array.isArray(purchasesData) ? purchasesData : [];
+    const courses = tncRows(coursesData);
+    const purchases = tncRows(purchasesData);
     res.json({
       totalUsers: botStats.total,
       totalCourses: courses.length,
@@ -65972,11 +65969,7 @@ router3.get("/quizzes", requireApprovedSiteUser, async (req, res) => {
     const limit = Math.min(parseInt(req.query.limit) || 20, 100);
     const search = (req.query.search ?? "").toLowerCase();
     const data = await tncProtectedRequest("fe_ex");
-    if (!Array.isArray(data)) {
-      res.json({ quizzes: [], total: 0, page, limit });
-      return;
-    }
-    let valid = data.filter((row) => {
+    let valid = tncRows(data).filter((row) => {
       const ids = row.qu_refid ?? [];
       return ids.length > 0;
     });
@@ -66001,8 +65994,8 @@ router3.get("/quizzes", requireApprovedSiteUser, async (req, res) => {
 router3.get("/quiz/:examId", requireApprovedSiteUser, async (req, res) => {
   try {
     const { examId } = req.params;
-    const data = await tncProtectedRequest("fe_ex", { examids: [examId], type: "with_label" });
-    if (!Array.isArray(data) || data.length === 0) {
+    const data = tncRows(await tncProtectedRequest("fe_ex", { examids: [examId], type: "with_label" }));
+    if (data.length === 0) {
       res.status(404).json({ error: "Quiz not found" });
       return;
     }

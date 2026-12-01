@@ -4,7 +4,7 @@ import { getCachedFirebaseVideoUrl, isFirebaseConfigured, isUserAuthConfigured, 
 import { authenticateAppUser, createAppUser, findAppUser, listAppUsers } from "../lib/app-user-store";
 import { getStats as getBotStats } from "../lib/user-store";
 import { invalidateAdminDirectoryCache, listAdminDirectoryUsers } from "../lib/admin-directory";
-import { TncApiError, TncLoginRequiredError, getSharedTncSessionStatus, loginSharedTncStudent, resetTncDeviceAndLogin, tncProtectedRequest, tncPublicRequest } from "../lib/tnc-session";
+import { TncApiError, TncLoginRequiredError, getSharedTncSessionStatus, loginSharedTncStudent, resetTncDeviceAndLogin, tncOptionalAuthRequest, tncProtectedRequest, tncPublicRequest } from "../lib/tnc-session";
 import { requireApprovedSiteUser } from "./site-access";
 
 const router = Router();
@@ -627,10 +627,16 @@ function parseQuestion(row: Record<string, unknown>) {
 // GET /api/courses — newest first
 router.get("/courses", async (_req: Request, res: Response): Promise<void> => {
   try {
-    const data = await tncProtectedRequest("fe_co");
-    const courses = Array.isArray(data)
-      ? (data as Record<string, unknown>[]).map(parseCourse)
-      : [];
+    let data: unknown;
+    try {
+      data = await tncProtectedRequest("fe_co");
+    } catch (err) {
+      // Course listing is public: fall back to an anonymous request when the
+      // shared student session is missing or expired.
+      if (!(err instanceof TncLoginRequiredError)) throw err;
+      data = await tncOptionalAuthRequest("fe_co");
+    }
+    const courses = tncRows(data).map(parseCourse);
     // Sort newest first by createdAt
     courses.sort((a, b) => {
       const aTime = String(a.createdAt ?? "");
@@ -859,12 +865,7 @@ router.get("/notes", requireApprovedSiteUser, async (req: Request, res: Response
       data = await tncProtectedRequest("fe", { json: "*" }, { sch: "t_ch", cond: {}, limit: 1000 });
     }
 
-    if (!Array.isArray(data)) {
-      res.json([]);
-      return;
-    }
-
-    const sessions = (data as Record<string, unknown>[])
+    const sessions = tncRows(data)
       .map((row) => {
         const session = parseChapter(row);
         const subject = resolveChapterSubject(row, courseSubjects);
@@ -906,18 +907,11 @@ router.get("/sessions", requireApprovedSiteUser, async (req: Request, res: Respo
     }
     const requestedSubjectId = typeof subjectId === "string" ? subjectId.trim() : "";
 
-    if (!Array.isArray(data)) {
-      res.json(courseId ? [] : { sessions: [], total: 0 });
-      return;
-    }
-
-    const courseSubjects = Array.isArray(subjectData)
-      ? (subjectData as Record<string, unknown>[]).map((row) => ({
-        rowId: String(row.row_id ?? "").trim(),
-        name: String(recordJson(row.json)._na ?? "").trim(),
-      })).filter((subject) => subject.rowId && subject.name)
-      : [];
-    let sessions = (data as Record<string, unknown>[]).map((row) => {
+    const courseSubjects = tncRows(subjectData).map((row) => ({
+      rowId: String(row.row_id ?? "").trim(),
+      name: String(recordJson(row.json)._na ?? "").trim(),
+    })).filter((subject) => subject.rowId && subject.name);
+    let sessions = tncRows(data).map((row) => {
       const session = parseChapter(row);
       const subject = resolveChapterSubject(row, courseSubjects);
       return subject ? { ...session, subjectId: subject.rowId } : session;
@@ -985,12 +979,12 @@ router.get("/sessions", requireApprovedSiteUser, async (req: Request, res: Respo
 router.get("/sessions/:rowId", requireApprovedSiteUser, async (req: Request, res: Response): Promise<void> => {
   try {
     const { rowId } = req.params;
-    const data = await tncProtectedRequest("fe", { json: "*" }, { sch: "t_ch", cond: { "(row_id)": [rowId] } });
-    if (!Array.isArray(data) || data.length === 0) {
+    const data = tncRows(await tncProtectedRequest("fe", { json: "*" }, { sch: "t_ch", cond: { "(row_id)": [rowId] } }));
+    if (data.length === 0) {
       res.status(404).json({ error: "Session not found" });
       return;
     }
-    res.json(parseChapter((data as Record<string, unknown>[])[0]));
+    res.json(parseChapter(data[0]));
   } catch (err) {
     if (sendTncLoginRequired(res, err)) return;
     logger.error({ err }, "Failed to fetch session");
@@ -1012,22 +1006,18 @@ router.get("/search", requireApprovedSiteUser, async (req: Request, res: Respons
       tncProtectedRequest("fe_ex"),
     ]);
 
-    const courses = Array.isArray(coursesData)
-      ? (coursesData as Record<string, unknown>[])
-          .map(parseCourse)
-          .filter((c) => String(c.name).toLowerCase().includes(q))
-          .slice(0, 10)
-      : [];
+    const courses = tncRows(coursesData)
+      .map(parseCourse)
+      .filter((c) => String(c.name).toLowerCase().includes(q))
+      .slice(0, 10);
 
-    const quizzes = Array.isArray(quizzesData)
-      ? (quizzesData as Record<string, unknown>[])
-          .filter((row) => {
-            const json = typeof row.json === "string" ? JSON.parse(row.json) as Record<string, unknown> : (row.json as Record<string, unknown>) ?? {};
-            return String(json._ex_na ?? "").toLowerCase().includes(q);
-          })
-          .map(parseExam)
-          .slice(0, 10)
-      : [];
+    const quizzes = tncRows(quizzesData)
+      .filter((row) => {
+        const json = typeof row.json === "string" ? JSON.parse(row.json) as Record<string, unknown> : (row.json as Record<string, unknown>) ?? {};
+        return String(json._ex_na ?? "").toLowerCase().includes(q);
+      })
+      .map(parseExam)
+      .slice(0, 10);
 
     res.json({ courses, sessions: [], quizzes });
   } catch (err) {
@@ -1044,7 +1034,7 @@ router.get("/sliders", async (_req: Request, res: Response): Promise<void> => {
       fn: "common_fn", se: "fe", sch: "t_sl",
       data: { json: "*" }, cond: {},
     });
-    res.json(Array.isArray(data) ? (data as Record<string, unknown>[]).map(parseSlider) : []);
+    res.json(tncRows(data).map(parseSlider));
   } catch (err) {
     logger.error({ err }, "Failed to fetch sliders");
     res.status(500).json({ error: "Failed to fetch sliders" });
@@ -1162,12 +1152,8 @@ router.get("/purchases/:userId", async (req: Request, res: Response): Promise<vo
       fn: "common_fn", se: "fe", sch: "t_cu",
       data: { json: "*" }, cond: { us_refid: req.params.userId },
     });
-    if (!Array.isArray(data)) {
-      res.json([]);
-      return;
-    }
     res.json(
-      (data as Record<string, unknown>[]).map((row) => {
+      tncRows(data).map((row) => {
         const json = (row.json as Record<string, unknown>) ?? {};
         return {
           id: row.id, rowId: row.row_id, userId: row.us_refid,
@@ -1258,8 +1244,8 @@ router.get("/admin/stats", async (_req: Request, res: Response): Promise<void> =
       crmQuery({ fn: "common_fn", se: "fe", sch: "t_cu", data: { json: "*" }, cond: {} }),
       getBotStats(),
     ]);
-    const courses = Array.isArray(coursesData) ? coursesData as Record<string, unknown>[] : [];
-    const purchases = Array.isArray(purchasesData) ? purchasesData as Record<string, unknown>[] : [];
+    const courses = tncRows(coursesData);
+    const purchases = tncRows(purchasesData);
 
     res.json({
       totalUsers: botStats.total,
@@ -1346,12 +1332,7 @@ router.get("/quizzes", requireApprovedSiteUser, async (req: Request, res: Respon
 
     const data = await tncProtectedRequest("fe_ex");
 
-    if (!Array.isArray(data)) {
-      res.json({ quizzes: [], total: 0, page, limit });
-      return;
-    }
-
-    let valid = (data as Record<string, unknown>[]).filter((row) => {
+    let valid = tncRows(data).filter((row) => {
       const ids = (row.qu_refid as string[]) ?? [];
       return ids.length > 0;
     });
@@ -1384,14 +1365,14 @@ router.get("/quiz/:examId", requireApprovedSiteUser, async (req: Request, res: R
   try {
     const { examId } = req.params;
 
-    const data = await tncProtectedRequest("fe_ex", { examids: [examId], type: "with_label" });
+    const data = tncRows(await tncProtectedRequest("fe_ex", { examids: [examId], type: "with_label" }));
 
-    if (!Array.isArray(data) || data.length === 0) {
+    if (data.length === 0) {
       res.status(404).json({ error: "Quiz not found" });
       return;
     }
 
-    const exam = (data as Record<string, unknown>[])[0];
+    const exam = data[0];
     const quRefids = (exam.qu_refid as string[]) ?? [];
     const actualQuestionCount = quRefids.length;
 

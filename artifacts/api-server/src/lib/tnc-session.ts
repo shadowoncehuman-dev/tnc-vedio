@@ -1,4 +1,4 @@
-import { supabaseRequest } from "./supabase-rest";
+import { isSupabaseConfigured, supabaseRequest } from "./supabase-rest";
 
 const TNC_API_URL = "https://crm.tncnursing.in/common/";
 const SHARED_SESSION_ID = "shared";
@@ -70,6 +70,11 @@ async function readSharedSessionStatus(): Promise<SharedSessionStatus> {
   if (sessionRead) return sessionRead;
 
   sessionRead = (async () => {
+  if (!isSupabaseConfigured()) {
+    // Without session storage there is no shared login; treat it as missing so
+    // public endpoints can fall back to anonymous requests instead of erroring.
+    return { session: null, reason: "missing" as const };
+  }
   const rows = await supabaseRequest<SharedTncSession[]>(
     `tnc_shared_session?select=id,token,expires_at&id=eq.${SHARED_SESSION_ID}&limit=1`,
   );

@@ -31,7 +31,7 @@ export default function VideosPage() {
     };
   }, []);
 
-  const { data: courses, isLoading } = useGetCourses();
+  const { data: courses, isLoading, isError, refetch } = useGetCourses();
   const { data: promo } = useGetPromoStatus();
   const { data: purchases } = useGetUserPurchases(user?.userId ?? "", {
     query: { enabled: !!user, queryKey: getGetUserPurchasesQueryKey(user?.userId ?? "") },
@@ -125,10 +125,31 @@ export default function VideosPage() {
               </div>
             ))}
           </div>
+        ) : isError ? (
+          <div className="text-center py-20 text-gray-500">
+            <Video size={48} className="mx-auto text-red-200 mb-3" />
+            <p className="font-medium">Courses could not be loaded</p>
+            <button
+              type="button"
+              onClick={() => void refetch()}
+              className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+            >
+              Try again
+            </button>
+          </div>
         ) : filtered.length === 0 ? (
           <div className="text-center py-20 text-gray-500">
             <Video size={48} className="mx-auto text-gray-200 mb-3" />
-            <p className="font-medium">No courses found</p>
+            <p className="font-medium">{search.trim() ? "No matching courses" : "No courses available yet"}</p>
+            {!search.trim() && (
+              <button
+                type="button"
+                onClick={() => void refetch()}
+                className="mt-4 rounded-lg border border-gray-200 px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50"
+              >
+                Refresh
+              </button>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">

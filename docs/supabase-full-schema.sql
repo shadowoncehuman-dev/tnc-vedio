@@ -172,7 +172,18 @@ create table if not exists public.site_user_activity (
 -- ----------------------------------------------------------------------------
 -- 8. Study sessions (heartbeat aggregation for the leaderboard)
 --    participant_id is either a Telegram id or "web_google_<supabase user id>".
+--
+--    NOTE: an older deployment may already have a study_sessions table with a
+--    different shape (no participant_id). The statements below reconcile it
+--    in place instead of assuming a clean database.
+--
+--    If you would rather start from scratch (this DELETES leaderboard data):
+--      -- drop view  if exists public.study_leaderboard cascade;
+--      -- drop table if exists public.study_sessions cascade;
 -- ----------------------------------------------------------------------------
+-- Drop the dependent view first so column changes below are allowed.
+drop view if exists public.study_leaderboard cascade;
+
 create table if not exists public.study_sessions (
   id             bigint generated always as identity primary key,
   participant_id text not null,
@@ -183,10 +194,59 @@ create table if not exists public.study_sessions (
   avatar_url     text,
   seconds        bigint not null default 0,
   created_at     timestamptz not null default now(),
-  updated_at     timestamptz not null default now(),
-  unique (participant_id, session_id)
+  updated_at     timestamptz not null default now()
 );
 
+-- Add any columns missing from a pre-existing study_sessions table.
+alter table public.study_sessions add column if not exists participant_id text;
+alter table public.study_sessions add column if not exists telegram_id    text;
+alter table public.study_sessions add column if not exists session_id     text;
+alter table public.study_sessions add column if not exists first_name     text;
+alter table public.study_sessions add column if not exists username       text;
+alter table public.study_sessions add column if not exists avatar_url     text;
+alter table public.study_sessions add column if not exists seconds        bigint;
+alter table public.study_sessions add column if not exists created_at     timestamptz default now();
+alter table public.study_sessions add column if not exists updated_at     timestamptz default now();
+
+-- Normalise legacy column types / constraints so inserts from the API work.
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+     where table_schema = 'public' and table_name = 'study_sessions'
+       and column_name = 'telegram_id' and data_type <> 'text'
+  ) then
+    alter table public.study_sessions alter column telegram_id type text using telegram_id::text;
+  end if;
+end $$;
+
+alter table public.study_sessions alter column telegram_id drop not null;
+alter table public.study_sessions alter column first_name  set default 'Student';
+alter table public.study_sessions alter column seconds     set default 0;
+alter table public.study_sessions alter column created_at  set default now();
+alter table public.study_sessions alter column updated_at  set default now();
+
+-- Backfill participant_id for rows created by the older schema.
+update public.study_sessions
+   set participant_id = coalesce(nullif(participant_id, ''), nullif(telegram_id, ''), 'legacy_' || ctid::text)
+ where participant_id is null or participant_id = '';
+
+update public.study_sessions set first_name = 'Student' where first_name is null;
+update public.study_sessions set seconds = 0 where seconds is null;
+update public.study_sessions set session_id = 'legacy_' || ctid::text where session_id is null or session_id = '';
+
+alter table public.study_sessions alter column participant_id set not null;
+alter table public.study_sessions alter column session_id     set not null;
+
+-- Remove duplicates before adding the unique index the RPCs rely on.
+delete from public.study_sessions a
+ using public.study_sessions b
+ where a.ctid > b.ctid
+   and a.participant_id = b.participant_id
+   and a.session_id = b.session_id;
+
+create unique index if not exists study_sessions_participant_session_idx
+  on public.study_sessions (participant_id, session_id);
 create index if not exists study_sessions_participant_idx
   on public.study_sessions (participant_id);
 create index if not exists study_sessions_seconds_idx
@@ -220,6 +280,11 @@ group by s.participant_id;
 -- ----------------------------------------------------------------------------
 -- 11. RPC: record Telegram study time
 -- ----------------------------------------------------------------------------
+-- Drop first: an older deployment may have a different signature/return type,
+-- and `create or replace` cannot change those.
+drop function if exists public.record_study_time(bigint, text, integer);
+drop function if exists public.record_study_time(text, text, integer);
+drop function if exists public.record_study_time(bigint, text, bigint);
 create or replace function public.record_study_time(
   p_telegram_id bigint,
   p_session_id  text,
@@ -260,6 +325,8 @@ $$;
 -- ----------------------------------------------------------------------------
 -- 12. RPC: record website (Google) study time
 -- ----------------------------------------------------------------------------
+drop function if exists public.record_website_study_time(text, text, text, text, integer);
+drop function if exists public.record_website_study_time(text, text, text, text, bigint);
 create or replace function public.record_website_study_time(
   p_visitor_id   text,
   p_visitor_name text,
@@ -300,6 +367,7 @@ $$;
 -- ----------------------------------------------------------------------------
 -- 13. RPC: sync per-user study activity snapshot
 -- ----------------------------------------------------------------------------
+drop function if exists public.sync_site_user_activity(text, jsonb, jsonb, jsonb);
 create or replace function public.sync_site_user_activity(
   p_user_id       text,
   p_watch_history jsonb,
@@ -331,6 +399,7 @@ $$;
 -- ----------------------------------------------------------------------------
 -- 14. RPC: claim the one-shot "bot is back" notification
 -- ----------------------------------------------------------------------------
+drop function if exists public.claim_bot_comeback_notification();
 create or replace function public.claim_bot_comeback_notification()
 returns boolean
 language plpgsql
@@ -363,6 +432,7 @@ $$;
 -- ----------------------------------------------------------------------------
 -- 15. RPC: mobile admin statistics
 -- ----------------------------------------------------------------------------
+drop function if exists public.tnc_mobile_admin_stats();
 create or replace function public.tnc_mobile_admin_stats()
 returns jsonb
 language sql
@@ -391,6 +461,56 @@ as $$
     )
   );
 $$;
+
+-- ----------------------------------------------------------------------------
+-- 15b. Reconcile columns on pre-existing tables
+--      Older deployments may lack newer columns; add them without data loss.
+-- ----------------------------------------------------------------------------
+alter table public.app_users          add column if not exists email         text;
+alter table public.app_users          add column if not exists college       text;
+alter table public.app_users          add column if not exists state         text;
+alter table public.app_users          add column if not exists created_at    timestamptz default now();
+
+alter table public.bot_users          add column if not exists last_name           text;
+alter table public.bot_users          add column if not exists is_banned           boolean default false;
+alter table public.bot_users          add column if not exists banned_at           timestamptz;
+alter table public.bot_users          add column if not exists banned_reason       text;
+alter table public.bot_users          add column if not exists first_seen          timestamptz default now();
+alter table public.bot_users          add column if not exists last_seen           timestamptz default now();
+alter table public.bot_users          add column if not exists total_study_seconds bigint default 0;
+
+alter table public.site_access        add column if not exists display_name       text default '';
+alter table public.site_access        add column if not exists avatar_url         text;
+alter table public.site_access        add column if not exists status             text default 'pending';
+alter table public.site_access        add column if not exists requested_at       timestamptz default now();
+alter table public.site_access        add column if not exists approved_until     timestamptz;
+alter table public.site_access        add column if not exists admin_notified_at  timestamptz;
+alter table public.site_access        add column if not exists reviewed_at        timestamptz;
+alter table public.site_access        add column if not exists reviewed_by        text;
+alter table public.site_access        add column if not exists denial_reason      text;
+alter table public.site_access        add column if not exists blocked_until      timestamptz;
+alter table public.site_access        add column if not exists blocked_reason     text;
+alter table public.site_access        add column if not exists status_before_block text;
+alter table public.site_access        add column if not exists updated_at         timestamptz default now();
+
+alter table public.site_admins        add column if not exists role       text default 'admin';
+alter table public.site_admins        add column if not exists granted_by text;
+alter table public.site_admins        add column if not exists granted_at timestamptz default now();
+
+alter table public.site_user_activity add column if not exists watch_history jsonb default '{}'::jsonb;
+alter table public.site_user_activity add column if not exists study_data    jsonb default '{}'::jsonb;
+alter table public.site_user_activity add column if not exists favorites     jsonb default '{}'::jsonb;
+alter table public.site_user_activity add column if not exists updated_at    timestamptz default now();
+
+alter table public.mobile_app_users   add column if not exists blocked_at     timestamptz;
+alter table public.mobile_app_users   add column if not exists blocked_reason text;
+
+alter table public.broadcast_logs     add column if not exists media_url        text;
+alter table public.broadcast_logs     add column if not exists media_type       text;
+alter table public.broadcast_logs     add column if not exists total_recipients integer default 0;
+alter table public.broadcast_logs     add column if not exists successful_sends integer default 0;
+alter table public.broadcast_logs     add column if not exists failed_sends     integer default 0;
+alter table public.broadcast_logs     add column if not exists created_at       timestamptz default now();
 
 -- ----------------------------------------------------------------------------
 -- 16. Lock everything down: server uses the service_role key only.

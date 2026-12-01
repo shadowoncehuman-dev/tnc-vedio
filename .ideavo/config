@@ -49,6 +49,7 @@
     "lib/api-client-react/tsconfig.tsbuildinfo",
     "lib/api-zod/tsconfig.tsbuildinfo",
     "lib/db/tsconfig.tsbuildinfo",
+    "scripts/tsconfig.tsbuildinfo",
     "lib/api-client-react/dist",
     "lib/api-zod/dist",
     "lib/db/dist",

@@ -195,7 +195,7 @@ end $$;
 create table if not exists public.study_sessions (
   id             bigint generated always as identity primary key,
   participant_id text not null,
-  telegram_id    text,
+  telegram_id    bigint,
   session_id     text not null,
   first_name     text not null default 'Student',
   username       text,
@@ -205,9 +205,25 @@ create table if not exists public.study_sessions (
   updated_at     timestamptz not null default now()
 );
 
+-- Drop legacy foreign keys on study_sessions so column-type fixes cannot clash
+-- with a mismatched constraint (e.g. study_sessions_telegram_id_fkey).
+do $$
+declare
+  c record;
+begin
+  for c in
+    select conname
+      from pg_constraint
+     where conrelid = 'public.study_sessions'::regclass
+       and contype  = 'f'
+  loop
+    execute format('alter table public.study_sessions drop constraint %I', c.conname);
+  end loop;
+end $$;
+
 -- Add any columns missing from a pre-existing study_sessions table.
 alter table public.study_sessions add column if not exists participant_id text;
-alter table public.study_sessions add column if not exists telegram_id    text;
+alter table public.study_sessions add column if not exists telegram_id    bigint;
 alter table public.study_sessions add column if not exists session_id     text;
 alter table public.study_sessions add column if not exists first_name     text;
 alter table public.study_sessions add column if not exists username       text;
@@ -216,30 +232,7 @@ alter table public.study_sessions add column if not exists seconds        bigint
 alter table public.study_sessions add column if not exists created_at     timestamptz default now();
 alter table public.study_sessions add column if not exists updated_at     timestamptz default now();
 
--- Normalise legacy column types / constraints so inserts from the API work.
-do $$
-declare
-  col text;
-begin
-  foreach col in array array['telegram_id', 'participant_id', 'session_id', 'username', 'avatar_url'] loop
-    if exists (
-      select 1 from information_schema.columns
-       where table_schema = 'public' and table_name = 'study_sessions'
-         and column_name = col and data_type <> 'text'
-    ) then
-      execute format('alter table public.study_sessions alter column %I type text using %I::text', col, col);
-    end if;
-  end loop;
 
-  -- Widen seconds to bigint so long-running totals cannot overflow.
-  if exists (
-    select 1 from information_schema.columns
-     where table_schema = 'public' and table_name = 'study_sessions'
-       and column_name = 'seconds' and data_type <> 'bigint'
-  ) then
-    alter table public.study_sessions alter column seconds type bigint using coalesce(seconds, 0)::bigint;
-  end if;
-end $$;
 
 alter table public.study_sessions alter column telegram_id drop not null;
 alter table public.study_sessions alter column first_name  set default 'Student';
@@ -249,7 +242,7 @@ alter table public.study_sessions alter column updated_at  set default now();
 
 -- Backfill participant_id for rows created by the older schema.
 update public.study_sessions
-   set participant_id = coalesce(nullif(participant_id, ''), nullif(telegram_id, ''), 'legacy_' || ctid::text)
+   set participant_id = coalesce(nullif(participant_id, ''), nullif(telegram_id::text, ''), 'legacy_' || ctid::text)
  where participant_id is null or participant_id = '';
 
 update public.study_sessions set first_name = 'Student' where first_name is null;
@@ -333,7 +326,7 @@ begin
   insert into public.study_sessions
     (participant_id, telegram_id, session_id, first_name, username, seconds)
   values
-    (p_telegram_id::text, p_telegram_id::text, p_session_id,
+    (p_telegram_id::text, p_telegram_id, p_session_id,
      coalesce(nullif(v_name, ''), 'Student'), v_username, least(p_seconds, 300))
   on conflict (participant_id, session_id) do update
     set seconds    = public.study_sessions.seconds + least(excluded.seconds, 300),

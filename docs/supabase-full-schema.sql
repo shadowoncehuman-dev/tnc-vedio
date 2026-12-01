@@ -181,8 +181,16 @@ create table if not exists public.site_user_activity (
 --      -- drop view  if exists public.study_leaderboard cascade;
 --      -- drop table if exists public.study_sessions cascade;
 -- ----------------------------------------------------------------------------
--- Drop the dependent view first so column changes below are allowed.
-drop view if exists public.study_leaderboard cascade;
+-- Drop the dependent object first so column changes below are allowed.
+-- It may be a view (expected) or a legacy table, so handle both.
+do $$
+begin
+  if exists (select 1 from pg_views where schemaname = 'public' and viewname = 'study_leaderboard') then
+    execute 'drop view public.study_leaderboard cascade';
+  elsif exists (select 1 from pg_tables where schemaname = 'public' and tablename = 'study_leaderboard') then
+    execute 'drop table public.study_leaderboard cascade';
+  end if;
+end $$;
 
 create table if not exists public.study_sessions (
   id             bigint generated always as identity primary key,
@@ -210,13 +218,26 @@ alter table public.study_sessions add column if not exists updated_at     timest
 
 -- Normalise legacy column types / constraints so inserts from the API work.
 do $$
+declare
+  col text;
 begin
+  foreach col in array array['telegram_id', 'participant_id', 'session_id', 'username', 'avatar_url'] loop
+    if exists (
+      select 1 from information_schema.columns
+       where table_schema = 'public' and table_name = 'study_sessions'
+         and column_name = col and data_type <> 'text'
+    ) then
+      execute format('alter table public.study_sessions alter column %I type text using %I::text', col, col);
+    end if;
+  end loop;
+
+  -- Widen seconds to bigint so long-running totals cannot overflow.
   if exists (
     select 1 from information_schema.columns
      where table_schema = 'public' and table_name = 'study_sessions'
-       and column_name = 'telegram_id' and data_type <> 'text'
+       and column_name = 'seconds' and data_type <> 'bigint'
   ) then
-    alter table public.study_sessions alter column telegram_id type text using telegram_id::text;
+    alter table public.study_sessions alter column seconds type bigint using coalesce(seconds, 0)::bigint;
   end if;
 end $$;
 

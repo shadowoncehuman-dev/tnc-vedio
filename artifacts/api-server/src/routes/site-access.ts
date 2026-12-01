@@ -167,6 +167,72 @@ async function effectiveAccessRecord(identity: SiteIdentity): Promise<SiteAccess
   return record;
 }
 
+export interface SiteBatchAccess {
+  restricted: boolean;
+  courseIds: string[];
+  courseNames: Record<string, string>;
+}
+
+const UNRESTRICTED_BATCH_ACCESS: SiteBatchAccess = { restricted: false, courseIds: [], courseNames: {} };
+const BATCH_CACHE_MS = 30_000;
+const batchCache = new Map<string, { access: SiteBatchAccess; cachedAt: number }>();
+
+export function invalidateBatchAccess(userId?: string): void {
+  if (userId) batchCache.delete(userId);
+  else batchCache.clear();
+}
+
+/**
+ * Resolve the batches a user may access.
+ * Zero granted rows means "all batches" — the default for every existing user.
+ */
+export async function getUserBatchAccess(userId: string): Promise<SiteBatchAccess> {
+  const cached = batchCache.get(userId);
+  if (cached && Date.now() - cached.cachedAt < BATCH_CACHE_MS) return cached.access;
+
+  let access: SiteBatchAccess = UNRESTRICTED_BATCH_ACCESS;
+  try {
+    const { data, error } = await getSupabaseAdmin()
+      .from("site_access_batches")
+      .select("course_row_id,course_name")
+      .eq("user_id", userId);
+    if (error) throw error;
+    const courseIds = [...new Set((data ?? []).map((row) => String(row.course_row_id ?? "").trim()).filter(Boolean))];
+    const courseNames: Record<string, string> = {};
+    for (const row of data ?? []) {
+      const id = String(row.course_row_id ?? "").trim();
+      if (id && row.course_name) courseNames[id] = String(row.course_name);
+    }
+    access = courseIds.length ? { restricted: true, courseIds, courseNames } : UNRESTRICTED_BATCH_ACCESS;
+  } catch {
+    // A missing table or transient read error must not lock everyone out.
+    access = UNRESTRICTED_BATCH_ACCESS;
+  }
+
+  batchCache.set(userId, { access, cachedAt: Date.now() });
+  return access;
+}
+
+export async function getBatchAccessForRequest(req: Request): Promise<SiteBatchAccess> {
+  const identity = (req.res?.locals?.siteIdentity as SiteIdentity | undefined) ?? await getSiteIdentity(req);
+  if (!identity) return UNRESTRICTED_BATCH_ACCESS;
+  if (await getSiteAdminRole(identity)) return UNRESTRICTED_BATCH_ACCESS;
+  return getUserBatchAccess(identity.id);
+}
+
+/** Rejects a request that targets a batch the signed-in user was not approved for. */
+export async function requireBatchAccess(req: Request, res: Response, courseId: string | null | undefined): Promise<boolean> {
+  if (!courseId) return true;
+  const access = await getBatchAccessForRequest(req);
+  if (!access.restricted || access.courseIds.includes(courseId)) return true;
+  res.status(403).json({
+    error: "You are not approved for this batch",
+    code: "SITE_BATCH_NOT_APPROVED",
+    courseId,
+  });
+  return false;
+}
+
 export async function requireApprovedSiteUser(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const identity = await getSiteIdentity(req);
@@ -174,6 +240,7 @@ export async function requireApprovedSiteUser(req: Request, res: Response, next:
       res.status(401).json({ error: "Sign in with Google to access learning content", code: "SITE_LOGIN_REQUIRED" });
       return;
     }
+    if (req.res) req.res.locals.siteIdentity = identity;
     const access = await effectiveAccessRecord(identity);
     if (access.status !== "approved") {
       res.status(403).json({

@@ -1,8 +1,11 @@
 import { isSupabaseConfigured, supabaseRequest } from "./supabase-rest";
 
-const TNC_API_URL = "https://crm.tncnursing.in/common/";
+const TNC_CRM_BASE = (process.env.CRM_BASE_URL ?? "https://crm.tncnursing.in").replace(/\/+$/, "");
+const TNC_API_URL = `${TNC_CRM_BASE}/common/`;
 const SHARED_SESSION_ID = "shared";
 const SESSION_CACHE_MS = 10_000;
+const TNC_TIMEOUT_MS = Number(process.env.CRM_TIMEOUT_MS ?? 15_000);
+const TNC_MAX_ATTEMPTS = 3;
 
 interface SharedTncSession {
   id: string;
@@ -32,6 +35,13 @@ export class TncApiError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "TncApiError";
+  }
+}
+
+export class TncNetworkError extends Error {
+  constructor(message: string, readonly cause?: unknown) {
+    super(message);
+    this.name = "TncNetworkError";
   }
 }
 
@@ -129,17 +139,27 @@ export async function clearSharedTncSession(token?: string): Promise<void> {
   sessionCache = null;
 }
 
-async function callTnc(payload: Record<string, unknown>, token?: string): Promise<unknown> {
-  const response = await fetch(TNC_API_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify({ payload: JSON.stringify({ fn: "common_fn", ...payload }) }),
-  });
+async function callTncOnce(payload: Record<string, unknown>, token?: string): Promise<unknown> {
+  let response: Response;
+  try {
+    response = await fetch(TNC_API_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ payload: JSON.stringify({ fn: "common_fn", ...payload }) }),
+      signal: AbortSignal.timeout(TNC_TIMEOUT_MS),
+    });
+  } catch (error) {
+    throw new TncNetworkError("TNC CRM could not be reached", error);
+  }
 
   if (!response.ok && token && response.status === 401) throw new TncLoginRequiredError();
+
+  if (!response.ok && response.status >= 500) {
+    throw new TncNetworkError(`TNC request failed (${response.status})`);
+  }
 
   let body: unknown;
   try {
@@ -161,6 +181,25 @@ async function callTnc(payload: Record<string, unknown>, token?: string): Promis
   }
 
   return body;
+}
+
+async function callTnc(payload: Record<string, unknown>, token?: string): Promise<unknown> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= TNC_MAX_ATTEMPTS; attempt += 1) {
+    try {
+      return await callTncOnce(payload, token);
+    } catch (error) {
+      // Only transient network failures are retried; auth and API errors are final.
+      if (!(error instanceof TncNetworkError)) throw error;
+      lastError = error;
+      if (attempt < TNC_MAX_ATTEMPTS) {
+        await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
+      }
+    }
+  }
+  throw lastError instanceof TncNetworkError
+    ? lastError
+    : new TncNetworkError("TNC CRM could not be reached", lastError);
 }
 
 export async function tncPublicRequest(se: string, data: Record<string, unknown>): Promise<unknown> {

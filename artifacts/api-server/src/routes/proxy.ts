@@ -5,11 +5,12 @@ import { authenticateAppUser, createAppUser, findAppUser, listAppUsers } from ".
 import { getStats as getBotStats } from "../lib/user-store";
 import { invalidateAdminDirectoryCache, listAdminDirectoryUsers } from "../lib/admin-directory";
 import { TncApiError, TncLoginRequiredError, getSharedTncSessionStatus, loginSharedTncStudent, resetTncDeviceAndLogin, tncOptionalAuthRequest, tncProtectedRequest, tncPublicRequest } from "../lib/tnc-session";
-import { requireApprovedSiteUser } from "./site-access";
+import { getCourseCatalog } from "../lib/course-catalog";
+import { requireApprovedSiteUser, requireBatchAccess, getBatchAccessForRequest } from "./site-access";
 
 const router = Router();
 
-const CRM_BASE = "https://crm.tncnursing.in";
+const CRM_BASE = (process.env.CRM_BASE_URL ?? "https://crm.tncnursing.in").replace(/\/+$/, "");
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? "";
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN ?? "";
 const PROMO_EXPIRES_DAYS = 30;
@@ -237,7 +238,16 @@ function courseDescriptionText(value: unknown): string {
 }
 
 function parseCourse(row: Record<string, unknown>) {
-  const json = typeof row.json === "string" ? JSON.parse(row.json) as Record<string, unknown> : (row.json as Record<string, unknown>) ?? {};
+  let json: Record<string, unknown> = {};
+  if (typeof row.json === "string") {
+    try {
+      json = JSON.parse(row.json) as Record<string, unknown>;
+    } catch {
+      json = {};
+    }
+  } else if (row.json && typeof row.json === "object") {
+    json = row.json as Record<string, unknown>;
+  }
   const at = (json._at as Record<string, unknown>) ?? {};
   return {
     id: row.id,
@@ -624,39 +634,18 @@ function parseQuestion(row: Record<string, unknown>) {
   };
 }
 
-// GET /api/courses — newest first
-router.get("/courses", async (_req: Request, res: Response): Promise<void> => {
+// GET /api/courses — newest first, annotated with the caller's batch permission
+router.get("/courses", async (req: Request, res: Response): Promise<void> => {
   try {
-    let data: unknown;
-    try {
-      data = await tncProtectedRequest("fe_co");
-    } catch (err) {
-      // Course listing is public: fall back to an anonymous request when the
-      // shared student session is missing or expired.
-      if (err instanceof TncLoginRequiredError) {
-        try {
-          data = await tncOptionalAuthRequest("fe_co");
-        } catch {
-          // Anonymous fallback also failed — try CRM directly as last resort
-          data = await crmQuery({
-            fn: "common_fn", se: "fe_co", sch: "t_co",
-            data: { json: "*" }, cond: {},
-          });
-        }
-      } else {
-        throw err;
-      }
-    }
-    const courses = tncRows(data).map(parseCourse);
-    // Sort newest first by createdAt
-    courses.sort((a, b) => {
-      const aTime = String(a.createdAt ?? "");
-      const bTime = String(b.createdAt ?? "");
-      return bTime.localeCompare(aTime);
-    });
+    const { rows, source } = await getCourseCatalog();
+    const batchAccess = await getBatchAccessForRequest(req);
+    const courses = rows.map(parseCourse).map((course) => ({
+      ...course,
+      allowed: !batchAccess.restricted || batchAccess.courseIds.includes(String(course.rowId ?? "")),
+    }));
+    res.setHeader("x-data-source", source);
     res.json(courses);
   } catch (err) {
-    if (sendTncLoginRequired(res, err)) return;
     logger.error({ err }, "Failed to fetch courses");
     res.status(500).json({ error: "Failed to fetch courses" });
   }
@@ -682,6 +671,7 @@ router.get("/note-courses", async (_req: Request, res: Response): Promise<void> 
 router.get("/subjects", requireApprovedSiteUser, async (req: Request, res: Response): Promise<void> => {
   try {
     const { courseId } = req.query;
+    if (!await requireBatchAccess(req, res, typeof courseId === "string" ? courseId : null)) return;
     const { subjectData, contentData } = await loadCourseContent(String(courseId ?? ""));
     const subjects: Array<Record<string, unknown> & { rowId: string; name: string; videoCount: number; pdfCount: number; totalCount: number }> = [];
     const subjectById = new Map<string, (typeof subjects)[number]>();
@@ -863,6 +853,7 @@ router.get("/media-proxy", requireApprovedSiteUser, async (req: Request, res: Re
 router.get("/notes", requireApprovedSiteUser, async (req: Request, res: Response): Promise<void> => {
   try {
     const { courseId, limit: limitParam } = req.query;
+    if (!await requireBatchAccess(req, res, typeof courseId === "string" ? courseId : null)) return;
     let courseSubjects: Array<{ rowId: string; name: string }> = [];
     let data: unknown;
     if (typeof courseId === "string") {
@@ -907,6 +898,7 @@ router.get("/notes", requireApprovedSiteUser, async (req: Request, res: Response
 router.get("/sessions", requireApprovedSiteUser, async (req: Request, res: Response): Promise<void> => {
   try {
     const { courseId, subjectId, limit: limitParam, type, sort, page: pageParam, search } = req.query;
+    if (!await requireBatchAccess(req, res, typeof courseId === "string" ? courseId : null)) return;
     let subjectData: unknown = [];
     let data: unknown;
     if (typeof courseId === "string") {
@@ -929,6 +921,14 @@ router.get("/sessions", requireApprovedSiteUser, async (req: Request, res: Respo
     });
     if (requestedSubjectId) {
       sessions = sessions.filter((session) => session.subjectId === requestedSubjectId);
+    }
+
+    // When browsing without a course, restrict to the batches this user may access.
+    if (!courseId) {
+      const batchAccess = await getBatchAccessForRequest(req);
+      if (batchAccess.restricted) {
+        sessions = sessions.filter((session) => batchAccess.courseIds.includes(String(session.courseId ?? "")));
+      }
     }
 
     // Filter by search query if provided
@@ -995,7 +995,9 @@ router.get("/sessions/:rowId", requireApprovedSiteUser, async (req: Request, res
       res.status(404).json({ error: "Session not found" });
       return;
     }
-    res.json(parseChapter(data[0]));
+    const session = parseChapter(data[0]);
+    if (!await requireBatchAccess(req, res, session.courseId ? String(session.courseId) : null)) return;
+    res.json(session);
   } catch (err) {
     if (sendTncLoginRequired(res, err)) return;
     logger.error({ err }, "Failed to fetch session");

@@ -65354,8 +65354,21 @@ router3.get("/courses", async (_req, res) => {
     try {
       data = await tncProtectedRequest("fe_co");
     } catch (err) {
-      if (!(err instanceof TncLoginRequiredError)) throw err;
-      data = await tncOptionalAuthRequest("fe_co");
+      if (err instanceof TncLoginRequiredError) {
+        try {
+          data = await tncOptionalAuthRequest("fe_co");
+        } catch {
+          data = await crmQuery({
+            fn: "common_fn",
+            se: "fe_co",
+            sch: "t_co",
+            data: { json: "*" },
+            cond: {}
+          });
+        }
+      } else {
+        throw err;
+      }
     }
     const courses = tncRows(data).map(parseCourse);
     courses.sort((a, b) => {

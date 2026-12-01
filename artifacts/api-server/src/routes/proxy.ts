@@ -633,8 +633,19 @@ router.get("/courses", async (_req: Request, res: Response): Promise<void> => {
     } catch (err) {
       // Course listing is public: fall back to an anonymous request when the
       // shared student session is missing or expired.
-      if (!(err instanceof TncLoginRequiredError)) throw err;
-      data = await tncOptionalAuthRequest("fe_co");
+      if (err instanceof TncLoginRequiredError) {
+        try {
+          data = await tncOptionalAuthRequest("fe_co");
+        } catch {
+          // Anonymous fallback also failed — try CRM directly as last resort
+          data = await crmQuery({
+            fn: "common_fn", se: "fe_co", sch: "t_co",
+            data: { json: "*" }, cond: {},
+          });
+        }
+      } else {
+        throw err;
+      }
     }
     const courses = tncRows(data).map(parseCourse);
     // Sort newest first by createdAt

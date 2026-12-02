@@ -33,9 +33,10 @@ export default function CourseDetailPage() {
   const { data: courses, isLoading: coursesLoading } = useGetCourses();
   const course = (Array.isArray(courses) ? courses : []).find((c) => c.rowId === courseId);
 
+  const batchAllowed = course?.allowed !== false;
   const { data: subjects = [], isLoading: subjectsLoading, isError: subjectsError } = useQuery<Subject[]>({
     queryKey: ["subjects", courseId],
-    enabled: !!courseId,
+    enabled: !!courseId && batchAllowed,
     queryFn: () => customFetch<Subject[]>(`/api/subjects?courseId=${encodeURIComponent(courseId ?? "")}`),
   });
   const { data: promo } = useGetPromoStatus();
@@ -72,6 +73,31 @@ export default function CourseDetailPage() {
         <div className="text-center py-20">
           <p className="text-gray-500 font-medium">Course not found</p>
           <Link href="/courses" className="text-blue-600 text-sm mt-2 inline-block">Back to courses</Link>
+        </div>
+      </Layout>
+    );
+  }
+
+  if (!batchAllowed) {
+    return (
+      <Layout>
+        <div className="max-w-2xl mx-auto px-4 py-16 text-center">
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+            <Lock size={26} />
+          </div>
+          <h1 className="text-xl font-black text-gray-900">Not approved for this batch</h1>
+          <p className="mt-2 text-sm text-gray-600">
+            Your account is approved for other batches only. Ask the administrator to grant access to{" "}
+            <span className="font-semibold">{course.name}</span>, or browse the batches you already have.
+          </p>
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <Link href="/courses" className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">
+              Browse my batches
+            </Link>
+            <Link href="/contact" className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50">
+              Contact admin
+            </Link>
+          </div>
         </div>
       </Layout>
     );

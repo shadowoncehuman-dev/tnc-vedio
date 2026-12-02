@@ -1,6 +1,7 @@
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { getSupabaseAdmin } from "../lib/supabase-server";
 import { sendAccessDecisionEmail } from "../lib/access-notifications";
+import { listCourseCatalog } from "../lib/course-catalog";
 
 const router = Router();
 const ADMIN_EMAIL = "shashanksv2009@gmail.com";
@@ -220,6 +221,31 @@ export async function getBatchAccessForRequest(req: Request): Promise<SiteBatchA
   return getUserBatchAccess(identity.id);
 }
 
+/** Replace a user's granted batches. An empty list means "all batches". */
+export async function replaceUserBatches(
+  userId: string,
+  courseIds: string[],
+  grantedBy: string,
+  courseNames: Record<string, string> = {},
+): Promise<void> {
+  const admin = getSupabaseAdmin();
+  const uniqueIds = [...new Set(courseIds.map((id) => String(id).trim()).filter(Boolean))];
+  const { error: deleteError } = await admin.from("site_access_batches").delete().eq("user_id", userId);
+  if (deleteError) throw deleteError;
+  if (uniqueIds.length) {
+    const { error: insertError } = await admin.from("site_access_batches").insert(
+      uniqueIds.map((courseId) => ({
+        user_id: userId,
+        course_row_id: courseId,
+        course_name: courseNames[courseId] ?? "",
+        granted_by: grantedBy,
+      })),
+    );
+    if (insertError) throw insertError;
+  }
+  invalidateBatchAccess(userId);
+}
+
 /** Rejects a request that targets a batch the signed-in user was not approved for. */
 export async function requireBatchAccess(req: Request, res: Response, courseId: string | null | undefined): Promise<boolean> {
   if (!courseId) return true;
@@ -327,6 +353,7 @@ router.get("/site-access/status", async (req: Request, res: Response): Promise<v
     }
     const access = await effectiveAccessRecord(identity);
     const adminRole = await getSiteAdminRole(identity);
+    const batchAccess = adminRole ? UNRESTRICTED_BATCH_ACCESS : await getUserBatchAccess(identity.id);
     if (access.status === "pending" && !access.admin_notified_at && Date.now() - Date.parse(access.requested_at) < 5 * 60 * 1000) {
       try {
         await notifyTelegramAdmins(identity, access);
@@ -345,6 +372,7 @@ router.get("/site-access/status", async (req: Request, res: Response): Promise<v
       denialReason: access.denial_reason,
       blockedUntil: access.blocked_until,
       blockedReason: access.blocked_reason,
+      batchAccess,
       isAdmin: adminRole !== null,
     });
   } catch {
@@ -469,6 +497,16 @@ router.get("/admin/site-access", async (req: Request, res: Response): Promise<vo
     const { data: siteAdmins, error: rolesError } = await getSupabaseAdmin().from("site_admins").select("user_id");
     if (rolesError) throw rolesError;
     const adminIds = new Set((siteAdmins ?? []).map((admin) => admin.user_id));
+    const { data: batchRows, error: batchError } = await getSupabaseAdmin()
+      .from("site_access_batches")
+      .select("user_id,course_row_id,course_name");
+    if (batchError) throw batchError;
+    const batchesByUser = new Map<string, Array<{ courseId: string; courseName: string }>>();
+    for (const batch of batchRows ?? []) {
+      const list = batchesByUser.get(batch.user_id) ?? [];
+      list.push({ courseId: String(batch.course_row_id), courseName: String(batch.course_name ?? "") });
+      batchesByUser.set(batch.user_id, list);
+    }
     res.json({ users: (data ?? []).map((user) => ({
       userId: user.user_id,
       email: user.email,
@@ -484,6 +522,8 @@ router.get("/admin/site-access", async (req: Request, res: Response): Promise<vo
       blockedUntil: user.blocked_until,
       blockedReason: user.blocked_reason,
       statusBeforeBlock: user.status_before_block,
+      batches: batchesByUser.get(user.user_id) ?? [],
+      allBatches: (batchesByUser.get(user.user_id) ?? []).length === 0,
     })) });
   } catch {
     res.status(500).json({ error: "Could not load site access requests" });
@@ -622,6 +662,18 @@ router.post("/admin/site-access/:userId/decision", async (req: Request, res: Res
       .select("*")
       .single();
     if (error) throw error;
+
+    const requestedCourseIds = Array.isArray(req.body?.courseIds)
+      ? req.body.courseIds.filter((id: unknown): id is string => typeof id === "string")
+      : [];
+    if (status === "approved") {
+      const catalog = await listCourseCatalog();
+      const names = Object.fromEntries(catalog.map((course) => [course.rowId, course.name]));
+      await replaceUserBatches(data.user_id, requestedCourseIds, identity.email, names);
+    } else {
+      await replaceUserBatches(data.user_id, [], identity.email);
+    }
+
     const email = await sendAccessDecisionEmail({
       email: data.email,
       displayName: data.display_name,
@@ -632,6 +684,47 @@ router.post("/admin/site-access/:userId/decision", async (req: Request, res: Res
     res.json({ user: data, emailSent: email.sent, emailReason: email.sent ? null : email.reason });
   } catch {
     res.status(500).json({ error: "Could not update the access request" });
+  }
+});
+
+router.get("/admin/batches", async (req: Request, res: Response): Promise<void> => {
+  if (!await requireAdmin(req, res)) return;
+  try {
+    const catalog = await listCourseCatalog();
+    res.json({ batches: catalog });
+  } catch {
+    res.status(500).json({ error: "Could not load batches" });
+  }
+});
+
+router.get("/admin/site-access/:userId/batches", async (req: Request, res: Response): Promise<void> => {
+  if (!await requireAdmin(req, res)) return;
+  try {
+    const access = await getUserBatchAccess(String(req.params.userId));
+    res.json({ restricted: access.restricted, courseIds: access.courseIds, courseNames: access.courseNames });
+  } catch {
+    res.status(500).json({ error: "Could not load batch access" });
+  }
+});
+
+router.put("/admin/site-access/:userId/batches", async (req: Request, res: Response): Promise<void> => {
+  const identity = await requireAdmin(req, res);
+  if (!identity) return;
+  const courseIds = Array.isArray(req.body?.courseIds)
+    ? req.body.courseIds.filter((id: unknown): id is string => typeof id === "string")
+    : null;
+  if (!courseIds) {
+    res.status(400).json({ error: "courseIds must be an array of batch IDs" });
+    return;
+  }
+  try {
+    const catalog = await listCourseCatalog();
+    const names = Object.fromEntries(catalog.map((course) => [course.rowId, course.name]));
+    await replaceUserBatches(String(req.params.userId), courseIds, identity.email, names);
+    const access = await getUserBatchAccess(String(req.params.userId));
+    res.json({ restricted: access.restricted, courseIds: access.courseIds, courseNames: access.courseNames });
+  } catch {
+    res.status(500).json({ error: "Could not update batch access" });
   }
 });
 

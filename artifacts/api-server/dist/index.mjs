@@ -64445,6 +64445,23 @@ async function getCourseCatalog(options = {}) {
     inFlight = null;
   }
 }
+async function listCourseCatalog() {
+  const { rows } = await getCourseCatalog();
+  return rows.map((row) => {
+    const rawJson = row.json;
+    let json = {};
+    if (typeof rawJson === "string") {
+      try {
+        json = JSON.parse(rawJson);
+      } catch {
+        json = {};
+      }
+    } else if (rawJson && typeof rawJson === "object") {
+      json = rawJson;
+    }
+    return { rowId: String(row.row_id ?? ""), name: String(json._na ?? "") };
+  }).filter((course) => course.rowId);
+}
 
 // src/routes/site-access.ts
 var import_express2 = __toESM(require_express2(), 1);
@@ -64629,6 +64646,10 @@ async function effectiveAccessRecord(identity) {
 var UNRESTRICTED_BATCH_ACCESS = { restricted: false, courseIds: [], courseNames: {} };
 var BATCH_CACHE_MS = 3e4;
 var batchCache = /* @__PURE__ */ new Map();
+function invalidateBatchAccess(userId) {
+  if (userId) batchCache.delete(userId);
+  else batchCache.clear();
+}
 async function getUserBatchAccess(userId) {
   const cached = batchCache.get(userId);
   if (cached && Date.now() - cached.cachedAt < BATCH_CACHE_MS) return cached.access;
@@ -64654,6 +64675,35 @@ async function getBatchAccessForRequest(req) {
   if (!identity) return UNRESTRICTED_BATCH_ACCESS;
   if (await getSiteAdminRole(identity)) return UNRESTRICTED_BATCH_ACCESS;
   return getUserBatchAccess(identity.id);
+}
+async function replaceUserBatches(userId, courseIds, grantedBy, courseNames = {}) {
+  const admin = getSupabaseAdmin();
+  const uniqueIds = [...new Set(courseIds.map((id) => String(id).trim()).filter(Boolean))];
+  const { error: deleteError } = await admin.from("site_access_batches").delete().eq("user_id", userId);
+  if (deleteError) throw deleteError;
+  if (uniqueIds.length) {
+    const { error: insertError } = await admin.from("site_access_batches").insert(
+      uniqueIds.map((courseId) => ({
+        user_id: userId,
+        course_row_id: courseId,
+        course_name: courseNames[courseId] ?? "",
+        granted_by: grantedBy
+      }))
+    );
+    if (insertError) throw insertError;
+  }
+  invalidateBatchAccess(userId);
+}
+async function requireBatchAccess(req, res, courseId) {
+  if (!courseId) return true;
+  const access = await getBatchAccessForRequest(req);
+  if (!access.restricted || access.courseIds.includes(courseId)) return true;
+  res.status(403).json({
+    error: "You are not approved for this batch",
+    code: "SITE_BATCH_NOT_APPROVED",
+    courseId
+  });
+  return false;
 }
 async function requireApprovedSiteUser(req, res, next) {
   try {
@@ -64734,6 +64784,7 @@ router2.get("/site-access/status", async (req, res) => {
     }
     const access = await effectiveAccessRecord(identity);
     const adminRole = await getSiteAdminRole(identity);
+    const batchAccess = adminRole ? UNRESTRICTED_BATCH_ACCESS : await getUserBatchAccess(identity.id);
     if (access.status === "pending" && !access.admin_notified_at && Date.now() - Date.parse(access.requested_at) < 5 * 60 * 1e3) {
       try {
         await notifyTelegramAdmins(identity, access);
@@ -64751,6 +64802,7 @@ router2.get("/site-access/status", async (req, res) => {
       denialReason: access.denial_reason,
       blockedUntil: access.blocked_until,
       blockedReason: access.blocked_reason,
+      batchAccess,
       isAdmin: adminRole !== null
     });
   } catch {
@@ -64862,6 +64914,14 @@ router2.get("/admin/site-access", async (req, res) => {
     const { data: siteAdmins, error: rolesError } = await getSupabaseAdmin().from("site_admins").select("user_id");
     if (rolesError) throw rolesError;
     const adminIds = new Set((siteAdmins ?? []).map((admin) => admin.user_id));
+    const { data: batchRows, error: batchError } = await getSupabaseAdmin().from("site_access_batches").select("user_id,course_row_id,course_name");
+    if (batchError) throw batchError;
+    const batchesByUser = /* @__PURE__ */ new Map();
+    for (const batch of batchRows ?? []) {
+      const list = batchesByUser.get(batch.user_id) ?? [];
+      list.push({ courseId: String(batch.course_row_id), courseName: String(batch.course_name ?? "") });
+      batchesByUser.set(batch.user_id, list);
+    }
     res.json({ users: (data ?? []).map((user) => ({
       userId: user.user_id,
       email: user.email,
@@ -64876,7 +64936,9 @@ router2.get("/admin/site-access", async (req, res) => {
       denialReason: user.denial_reason,
       blockedUntil: user.blocked_until,
       blockedReason: user.blocked_reason,
-      statusBeforeBlock: user.status_before_block
+      statusBeforeBlock: user.status_before_block,
+      batches: batchesByUser.get(user.user_id) ?? [],
+      allBatches: (batchesByUser.get(user.user_id) ?? []).length === 0
     })) });
   } catch {
     res.status(500).json({ error: "Could not load site access requests" });
@@ -64992,6 +65054,14 @@ router2.post("/admin/site-access/:userId/decision", async (req, res) => {
       blocked_reason: null
     }).eq("user_id", req.params.userId).select("*").single();
     if (error) throw error;
+    const requestedCourseIds = Array.isArray(req.body?.courseIds) ? req.body.courseIds.filter((id) => typeof id === "string") : [];
+    if (status === "approved") {
+      const catalog = await listCourseCatalog();
+      const names = Object.fromEntries(catalog.map((course) => [course.rowId, course.name]));
+      await replaceUserBatches(data.user_id, requestedCourseIds, identity.email, names);
+    } else {
+      await replaceUserBatches(data.user_id, [], identity.email);
+    }
     const email = await sendAccessDecisionEmail({
       email: data.email,
       displayName: data.display_name,
@@ -65002,6 +65072,42 @@ router2.post("/admin/site-access/:userId/decision", async (req, res) => {
     res.json({ user: data, emailSent: email.sent, emailReason: email.sent ? null : email.reason });
   } catch {
     res.status(500).json({ error: "Could not update the access request" });
+  }
+});
+router2.get("/admin/batches", async (req, res) => {
+  if (!await requireAdmin(req, res)) return;
+  try {
+    const catalog = await listCourseCatalog();
+    res.json({ batches: catalog });
+  } catch {
+    res.status(500).json({ error: "Could not load batches" });
+  }
+});
+router2.get("/admin/site-access/:userId/batches", async (req, res) => {
+  if (!await requireAdmin(req, res)) return;
+  try {
+    const access = await getUserBatchAccess(String(req.params.userId));
+    res.json({ restricted: access.restricted, courseIds: access.courseIds, courseNames: access.courseNames });
+  } catch {
+    res.status(500).json({ error: "Could not load batch access" });
+  }
+});
+router2.put("/admin/site-access/:userId/batches", async (req, res) => {
+  const identity = await requireAdmin(req, res);
+  if (!identity) return;
+  const courseIds = Array.isArray(req.body?.courseIds) ? req.body.courseIds.filter((id) => typeof id === "string") : null;
+  if (!courseIds) {
+    res.status(400).json({ error: "courseIds must be an array of batch IDs" });
+    return;
+  }
+  try {
+    const catalog = await listCourseCatalog();
+    const names = Object.fromEntries(catalog.map((course) => [course.rowId, course.name]));
+    await replaceUserBatches(String(req.params.userId), courseIds, identity.email, names);
+    const access = await getUserBatchAccess(String(req.params.userId));
+    res.json({ restricted: access.restricted, courseIds: access.courseIds, courseNames: access.courseNames });
+  } catch {
+    res.status(500).json({ error: "Could not update batch access" });
   }
 });
 router2.post("/admin/site-access/:userId/block", async (req, res) => {
@@ -65195,14 +65301,47 @@ function loadPdfCandidates(json) {
   for (const root of roots) visit(root.value, root.pdfField);
   return [...new Set(candidates)];
 }
-function pdfProxyUrl(candidate) {
+function pdfProxyUrl(candidate, courseId) {
   const resolved = new URL(candidate.replace(/\\\//g, "/"), `${CRM_BASE}/`);
+  const courseParam = courseId ? `&courseId=${encodeURIComponent(courseId)}` : "";
   if (resolved.hostname === new URL(CRM_BASE).hostname && !resolved.search) {
     const rawPath = resolved.pathname.replace(/^\/+/, "");
     const path2 = rawPath.startsWith("uploads/") ? rawPath : `uploads/${rawPath}`;
-    return `/api/pdf?path=${encodeURIComponent(path2)}`;
+    return `/api/pdf?path=${encodeURIComponent(path2)}${courseParam}`;
   }
-  return `/api/pdf?url=${encodeURIComponent(resolved.toString())}`;
+  return `/api/pdf?url=${encodeURIComponent(resolved.toString())}${courseParam}`;
+}
+var allowedPdfCache = /* @__PURE__ */ new Map();
+var ALLOWED_PDF_CACHE_MS = 10 * 60 * 1e3;
+async function getAllowedPdfPaths(req) {
+  const identity = req.res?.locals?.siteIdentity;
+  const cacheKey = identity?.id ?? "anonymous";
+  const cached = allowedPdfCache.get(cacheKey);
+  if (cached && Date.now() - cached.cachedAt < ALLOWED_PDF_CACHE_MS) return cached.paths;
+  const batchAccess = await getBatchAccessForRequest(req);
+  const paths = /* @__PURE__ */ new Set();
+  for (const courseId of batchAccess.courseIds) {
+    try {
+      const { contentData } = await loadCourseContent(courseId);
+      for (const row of contentData) {
+        for (const candidate of loadPdfCandidates(recordJson(row.json))) {
+          const raw = candidate.replace(/\\\//g, "/");
+          if (/^https?:\/\//i.test(raw)) {
+            try {
+              paths.add(new URL(raw).pathname.replace(/^\/+/, ""));
+            } catch {
+            }
+          } else {
+            const normalized = raw.replace(/^\/+/, "");
+            paths.add(normalized.startsWith("uploads/") ? normalized : `uploads/${normalized}`);
+          }
+        }
+      }
+    } catch {
+    }
+  }
+  allowedPdfCache.set(cacheKey, { paths, cachedAt: Date.now() });
+  return paths;
 }
 async function loadCourseContent(courseId) {
   const batches = tncRows(await tncProtectedRequest("fe_co"));
@@ -65390,6 +65529,7 @@ function extractYouTubeId(value) {
 }
 function parseChapter(row) {
   const json = recordJson(row.json);
+  const chapterCourseId = row.co_refid ?? json._co ?? null;
   const title = json._na ?? "Untitled";
   const derivedSubject = deriveSubject(title);
   const vi = recordJson(json._vi);
@@ -65468,21 +65608,21 @@ function parseChapter(row) {
   const isCrmHostedPdf = rawPdfPath.startsWith("uploads/");
   let pdfUrl = null;
   if (pdfCandidate && isCrmHostedPdf) {
-    pdfUrl = pdfProxyUrl(pdfCandidate);
+    pdfUrl = pdfProxyUrl(pdfCandidate, chapterCourseId);
     if (!videoUrl && contentType !== "firebase") {
       contentType = "pdf";
     }
   }
   if (!videoUrl && !pdfUrl && pdfCandidate && /^https?:\/\//i.test(pdfCandidate)) {
-    pdfUrl = pdfProxyUrl(pdfCandidate);
+    pdfUrl = pdfProxyUrl(pdfCandidate, chapterCourseId);
     if (contentType === "none") contentType = "pdf";
   }
   if (!videoUrl && !pdfUrl && pdfCandidate && !/^https?:\/\//i.test(pdfCandidate)) {
-    pdfUrl = pdfProxyUrl(pdfCandidate);
+    pdfUrl = pdfProxyUrl(pdfCandidate, chapterCourseId);
     if (contentType === "none") contentType = "pdf";
   }
   if (pdfCandidate && !pdfUrl) {
-    pdfUrl = pdfProxyUrl(pdfCandidate);
+    pdfUrl = pdfProxyUrl(pdfCandidate, chapterCourseId);
   }
   const hasPdfData = pdfCandidates.length > 0;
   if (hasPdfData && !videoUrl && contentType === "none") {
@@ -65496,7 +65636,7 @@ function parseChapter(row) {
     description: "",
     videoUrl,
     pdfUrl,
-    pdfUrls: pdfCandidates.map(pdfProxyUrl),
+    pdfUrls: pdfCandidates.map((candidate) => pdfProxyUrl(candidate, chapterCourseId)),
     firebaseId: hasFirebaseId ? firebaseId : null,
     videoProvider,
     videoId: videoId || null,
@@ -65587,6 +65727,7 @@ router3.get("/note-courses", async (_req, res) => {
 router3.get("/subjects", requireApprovedSiteUser, async (req, res) => {
   try {
     const { courseId } = req.query;
+    if (!await requireBatchAccess(req, res, typeof courseId === "string" ? courseId : null)) return;
     const { subjectData, contentData } = await loadCourseContent(String(courseId ?? ""));
     const subjects = [];
     const subjectById = /* @__PURE__ */ new Map();
@@ -65654,7 +65795,23 @@ router3.get("/subjects", requireApprovedSiteUser, async (req, res) => {
 });
 router3.get("/pdf", requireApprovedSiteUser, async (req, res) => {
   try {
-    const { path: pdfPath, url: pdfUrl } = req.query;
+    const { path: pdfPath, url: pdfUrl, courseId: requestedCourseId } = req.query;
+    const batchAccess = await getBatchAccessForRequest(req);
+    if (batchAccess.restricted) {
+      if (typeof requestedCourseId === "string" && requestedCourseId) {
+        if (!await requireBatchAccess(req, res, requestedCourseId)) return;
+      } else {
+        const allowedPaths = await getAllowedPdfPaths(req);
+        const requested = typeof pdfPath === "string" ? pdfPath : "";
+        const normalized = requested.replace(/^\/+/, "");
+        const candidatePaths = [normalized, `uploads/${normalized}`];
+        const permitted = candidatePaths.some((candidate) => allowedPaths.has(candidate)) || typeof pdfUrl === "string" && [...allowedPaths].some((allowed) => pdfUrl.endsWith(allowed));
+        if (!permitted) {
+          res.status(403).json({ error: "You are not approved for this batch", code: "SITE_BATCH_NOT_APPROVED" });
+          return;
+        }
+      }
+    }
     if (!pdfPath && !pdfUrl) {
       res.status(400).json({ error: "Missing path or url" });
       return;
@@ -65750,6 +65907,7 @@ router3.get("/media-proxy", requireApprovedSiteUser, async (req, res) => {
 router3.get("/notes", requireApprovedSiteUser, async (req, res) => {
   try {
     const { courseId, limit: limitParam } = req.query;
+    if (!await requireBatchAccess(req, res, typeof courseId === "string" ? courseId : null)) return;
     let courseSubjects = [];
     let data;
     if (typeof courseId === "string") {
@@ -65762,11 +65920,18 @@ router3.get("/notes", requireApprovedSiteUser, async (req, res) => {
     } else {
       data = await tncProtectedRequest("fe", { json: "*" }, { sch: "t_ch", cond: {}, limit: 1e3 });
     }
-    const sessions = tncRows(data).map((row) => {
+    const notes = tncRows(data).map((row) => {
       const session = parseChapter(row);
       const subject = resolveChapterSubject(row, courseSubjects);
       return subject ? { ...session, subjectId: subject.rowId } : session;
     }).filter((s) => s.pdfUrl || s.pdfUrls.length > 0 || s.contentType === "pdf");
+    let sessions = notes;
+    if (!courseId) {
+      const batchAccess = await getBatchAccessForRequest(req);
+      if (batchAccess.restricted) {
+        sessions = notes.filter((session) => batchAccess.courseIds.includes(String(session.courseId ?? "")));
+      }
+    }
     sessions.sort((a, b) => {
       if (courseId) {
         const aNo = parseFloat(String(a.serialNo)) || 0;
@@ -65786,6 +65951,7 @@ router3.get("/notes", requireApprovedSiteUser, async (req, res) => {
 router3.get("/sessions", requireApprovedSiteUser, async (req, res) => {
   try {
     const { courseId, subjectId, limit: limitParam, type, sort, page: pageParam, search } = req.query;
+    if (!await requireBatchAccess(req, res, typeof courseId === "string" ? courseId : null)) return;
     let subjectData = [];
     let data;
     if (typeof courseId === "string") {
@@ -65807,6 +65973,12 @@ router3.get("/sessions", requireApprovedSiteUser, async (req, res) => {
     });
     if (requestedSubjectId) {
       sessions = sessions.filter((session) => session.subjectId === requestedSubjectId);
+    }
+    if (!courseId) {
+      const batchAccess = await getBatchAccessForRequest(req);
+      if (batchAccess.restricted) {
+        sessions = sessions.filter((session) => batchAccess.courseIds.includes(String(session.courseId ?? "")));
+      }
     }
     if (search && typeof search === "string" && search.trim().length > 0) {
       const searchLower = search.trim().toLowerCase();
@@ -65859,7 +66031,9 @@ router3.get("/sessions/:rowId", requireApprovedSiteUser, async (req, res) => {
       res.status(404).json({ error: "Session not found" });
       return;
     }
-    res.json(parseChapter(data[0]));
+    const session = parseChapter(data[0]);
+    if (!await requireBatchAccess(req, res, session.courseId ? String(session.courseId) : null)) return;
+    res.json(session);
   } catch (err) {
     if (sendTncLoginRequired(res, err)) return;
     logger.error({ err }, "Failed to fetch session");

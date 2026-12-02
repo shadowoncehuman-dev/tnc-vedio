@@ -149,14 +149,52 @@ function loadPdfCandidates(json: Record<string, unknown>): string[] {
   return [...new Set(candidates)];
 }
 
-function pdfProxyUrl(candidate: string): string {
+function pdfProxyUrl(candidate: string, courseId?: string | null): string {
   const resolved = new URL(candidate.replace(/\\\//g, "/"), `${CRM_BASE}/`);
+  const courseParam = courseId ? `&courseId=${encodeURIComponent(courseId)}` : "";
   if (resolved.hostname === new URL(CRM_BASE).hostname && !resolved.search) {
     const rawPath = resolved.pathname.replace(/^\/+/, "");
     const path = rawPath.startsWith("uploads/") ? rawPath : `uploads/${rawPath}`;
-    return `/api/pdf?path=${encodeURIComponent(path)}`;
+    return `/api/pdf?path=${encodeURIComponent(path)}${courseParam}`;
   }
-  return `/api/pdf?url=${encodeURIComponent(resolved.toString())}`;
+  return `/api/pdf?url=${encodeURIComponent(resolved.toString())}${courseParam}`;
+}
+
+const allowedPdfCache = new Map<string, { paths: Set<string>; cachedAt: number }>();
+const ALLOWED_PDF_CACHE_MS = 10 * 60 * 1000;
+
+async function getAllowedPdfPaths(req: Request): Promise<Set<string>> {
+  const identity = req.res?.locals?.siteIdentity as { id?: string } | undefined;
+  const cacheKey = identity?.id ?? "anonymous";
+  const cached = allowedPdfCache.get(cacheKey);
+  if (cached && Date.now() - cached.cachedAt < ALLOWED_PDF_CACHE_MS) return cached.paths;
+
+  const batchAccess = await getBatchAccessForRequest(req);
+  const paths = new Set<string>();
+  for (const courseId of batchAccess.courseIds) {
+    try {
+      const { contentData } = await loadCourseContent(courseId);
+      for (const row of contentData) {
+        for (const candidate of loadPdfCandidates(recordJson(row.json))) {
+          const raw = candidate.replace(/\\\//g, "/");
+          if (/^https?:\/\//i.test(raw)) {
+            try {
+              paths.add(new URL(raw).pathname.replace(/^\/+/, ""));
+            } catch {
+              // ignore malformed URLs
+            }
+          } else {
+            const normalized = raw.replace(/^\/+/, "");
+            paths.add(normalized.startsWith("uploads/") ? normalized : `uploads/${normalized}`);
+          }
+        }
+      }
+    } catch {
+      // A failing course must not grant or block the others.
+    }
+  }
+  allowedPdfCache.set(cacheKey, { paths, cachedAt: Date.now() });
+  return paths;
 }
 
 async function loadCourseContent(courseId: string): Promise<{
@@ -397,6 +435,7 @@ function extractYouTubeId(value: unknown): string | null {
 
 function parseChapter(row: Record<string, unknown>) {
   const json = recordJson(row.json);
+  const chapterCourseId = (row.co_refid ?? json._co ?? null) as string | null;
   const title = (json._na ?? "Untitled") as string;
   const derivedSubject = deriveSubject(title);
   const vi = recordJson(json._vi);
@@ -494,28 +533,28 @@ function parseChapter(row: Record<string, unknown>) {
   let pdfUrl: string | null = null;
 
   if (pdfCandidate && isCrmHostedPdf) {
-    pdfUrl = pdfProxyUrl(pdfCandidate);
+    pdfUrl = pdfProxyUrl(pdfCandidate, chapterCourseId);
     if (!videoUrl && contentType !== "firebase") {
       contentType = "pdf";
     }
   }
 
   if (!videoUrl && !pdfUrl && pdfCandidate && /^https?:\/\//i.test(pdfCandidate)) {
-    pdfUrl = pdfProxyUrl(pdfCandidate);
+    pdfUrl = pdfProxyUrl(pdfCandidate, chapterCourseId);
     if (contentType === "none") contentType = "pdf";
   }
 
   // FALLBACK: If we have a PDF candidate but it's not a recognized format,
   // try treating it as a CRM path anyway (relative path)
   if (!videoUrl && !pdfUrl && pdfCandidate && !/^https?:\/\//i.test(pdfCandidate)) {
-    pdfUrl = pdfProxyUrl(pdfCandidate);
+    pdfUrl = pdfProxyUrl(pdfCandidate, chapterCourseId);
     if (contentType === "none") contentType = "pdf";
   }
 
   // Keep the first PDF available even when the same chapter also has video media.
   // The content type remains video in that case, while E-Notes can still expose the PDF.
   if (pdfCandidate && !pdfUrl) {
-    pdfUrl = pdfProxyUrl(pdfCandidate);
+    pdfUrl = pdfProxyUrl(pdfCandidate, chapterCourseId);
   }
 
   // AGGRESSIVE: If no videoUrl but we have a pdfCandidate (even if not valid URL), treat as PDF
@@ -541,7 +580,7 @@ function parseChapter(row: Record<string, unknown>) {
     description: "",
     videoUrl,
     pdfUrl,
-    pdfUrls: pdfCandidates.map(pdfProxyUrl),
+    pdfUrls: pdfCandidates.map((candidate) => pdfProxyUrl(candidate, chapterCourseId)),
     firebaseId: hasFirebaseId ? firebaseId : null,
     videoProvider,
     videoId: videoId || null,
@@ -741,7 +780,27 @@ router.get("/subjects", requireApprovedSiteUser, async (req: Request, res: Respo
 // GET /api/pdf?path=... — proxy PDFs from CRM (uploads/ paths)
 router.get("/pdf", requireApprovedSiteUser, async (req: Request, res: Response): Promise<void> => {
   try {
-    const { path: pdfPath, url: pdfUrl } = req.query;
+    const { path: pdfPath, url: pdfUrl, courseId: requestedCourseId } = req.query;
+
+    // Batch enforcement: a restricted user may only read PDFs from their batches.
+    const batchAccess = await getBatchAccessForRequest(req);
+    if (batchAccess.restricted) {
+      if (typeof requestedCourseId === "string" && requestedCourseId) {
+        if (!await requireBatchAccess(req, res, requestedCourseId)) return;
+      } else {
+        const allowedPaths = await getAllowedPdfPaths(req);
+        const requested = typeof pdfPath === "string" ? pdfPath : "";
+        const normalized = requested.replace(/^\/+/, "");
+        const candidatePaths = [normalized, `uploads/${normalized}`];
+        const permitted = candidatePaths.some((candidate) => allowedPaths.has(candidate))
+          || (typeof pdfUrl === "string" && [...allowedPaths].some((allowed) => pdfUrl.endsWith(allowed)));
+        if (!permitted) {
+          res.status(403).json({ error: "You are not approved for this batch", code: "SITE_BATCH_NOT_APPROVED" });
+          return;
+        }
+      }
+    }
+
     if (!pdfPath && !pdfUrl) {
       res.status(400).json({ error: "Missing path or url" });
       return;
@@ -867,13 +926,22 @@ router.get("/notes", requireApprovedSiteUser, async (req: Request, res: Response
       data = await tncProtectedRequest("fe", { json: "*" }, { sch: "t_ch", cond: {}, limit: 1000 });
     }
 
-    const sessions = tncRows(data)
+    const notes = tncRows(data)
       .map((row) => {
         const session = parseChapter(row);
         const subject = resolveChapterSubject(row, courseSubjects);
         return subject ? { ...session, subjectId: subject.rowId } : session;
       })
       .filter((s) => s.pdfUrl || s.pdfUrls.length > 0 || s.contentType === "pdf");
+
+    // When browsing without a course, restrict to the batches this user may access.
+    let sessions = notes;
+    if (!courseId) {
+      const batchAccess = await getBatchAccessForRequest(req);
+      if (batchAccess.restricted) {
+        sessions = notes.filter((session) => batchAccess.courseIds.includes(String(session.courseId ?? "")));
+      }
+    }
 
     // Sort by serial number within a course, newest first globally
     sessions.sort((a, b) => {

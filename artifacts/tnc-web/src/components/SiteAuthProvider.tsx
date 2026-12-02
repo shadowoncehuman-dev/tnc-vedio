@@ -3,6 +3,12 @@ import type { Session } from "@supabase/supabase-js";
 import { customFetch } from "@/lib/api-client/custom-fetch";
 import { getSupabaseClient } from "@/lib/supabase";
 
+export interface SiteBatchAccess {
+  restricted: boolean;
+  courseIds: string[];
+  courseNames: Record<string, string>;
+}
+
 export interface SiteAccessStatus {
   userId: string;
   email: string;
@@ -14,6 +20,7 @@ export interface SiteAccessStatus {
   denialReason: string | null;
   blockedUntil: string | null;
   blockedReason: string | null;
+  batchAccess?: SiteBatchAccess;
   isAdmin: boolean;
 }
 

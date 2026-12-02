@@ -20,6 +20,8 @@ export interface Course {
   imageUrl?: string | null;
   createdAt?: string;
   updatedAt?: string;
+  /** Whether the signed-in user may access this batch. */
+  allowed?: boolean;
 }
 
 export type SessionContentType = typeof SessionContentType[keyof typeof SessionContentType];

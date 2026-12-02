@@ -56,6 +56,8 @@ export default function CoursesPage() {
     return promo?.enabled || purchasedCourseIds.has(courseRowId);
   }
 
+  const batchAllowed = (course: { allowed?: boolean }) => course.allowed !== false;
+
   function handleFav(id: string, e: React.MouseEvent) {
     e.preventDefault();
     e.stopPropagation();
@@ -168,7 +170,8 @@ export default function CoursesPage() {
           <>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
               {paged.map((course, i) => {
-                const unlocked = isUnlocked(course.rowId);
+                const allowed = batchAllowed(course);
+                const unlocked = allowed && isUnlocked(course.rowId);
                 const isNew = isNewCourse(course.createdAt);
                 const isFav = favIds.includes(course.rowId);
                 return (
@@ -191,6 +194,11 @@ export default function CoursesPage() {
                         {isNew && (
                           <span className="flex items-center gap-0.5 bg-green-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
                             <Flame size={9} /> NEW
+                          </span>
+                        )}
+                        {!allowed && (
+                          <span className="flex items-center gap-0.5 bg-amber-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
+                            <Lock size={9} /> NOT APPROVED
                           </span>
                         )}
                       </div>

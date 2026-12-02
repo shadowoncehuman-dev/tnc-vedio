@@ -44,6 +44,8 @@ export default function VideosPage() {
     return promo?.enabled || purchasedIds.has(courseRowId);
   }
 
+  const batchAllowed = (course: { allowed?: boolean }) => course.allowed !== false;
+
   const filtered = courseList.filter((c) =>
     c.name.toLowerCase().includes(search.toLowerCase())
   );
@@ -154,7 +156,8 @@ export default function VideosPage() {
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {filtered.map((course, i) => {
-              const unlocked = isUnlocked(course.rowId);
+              const allowed = batchAllowed(course);
+              const unlocked = allowed && isUnlocked(course.rowId);
               return (
                 <motion.div
                   key={course.rowId}
@@ -175,6 +178,9 @@ export default function VideosPage() {
                           <PlayCircle size={24} className="text-blue-700" />
                         </div>
                       </div>
+                      {!allowed && (
+                        <span className="absolute top-2 left-2 rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-white">NOT APPROVED</span>
+                      )}
                       <div className={`absolute top-2 right-2 flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
                         unlocked ? "bg-green-500 text-white" : "bg-gray-900/70 text-white"
                       }`}>

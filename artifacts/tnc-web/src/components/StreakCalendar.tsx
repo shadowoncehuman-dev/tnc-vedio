@@ -35,18 +35,18 @@ export default function StreakCalendar({ className = "" }: { className?: string 
 
   return (
     <div className={className}>
-      <div className="mb-3 flex items-center justify-between">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <p className="text-sm font-semibold text-gray-800">Study activity</p>
         <p className="text-xs text-gray-500">{activeDays} active days in {WEEKS} weeks</p>
       </div>
-      <div className="flex gap-[3px] overflow-x-auto pb-1">
+      <div className="grid grid-cols-[repeat(15,minmax(0,1fr))] gap-[3px] pb-1">
         {Array.from({ length: WEEKS }).map((_, week) => (
-          <div key={week} className="flex flex-col gap-[3px]">
+          <div key={week} className="grid grid-rows-7 gap-[3px]">
             {days.slice(week * 7, week * 7 + 7).map((day) => (
               <div
                 key={day.date}
                 title={`${day.date}: ${day.count} ${day.count === 1 ? "activity" : "activities"}`}
-                className={`h-3 w-3 rounded-[3px] ${level(day.count)}`}
+                className={`aspect-square w-full max-w-3 rounded-[3px] ${level(day.count)}`}
               />
             ))}
           </div>

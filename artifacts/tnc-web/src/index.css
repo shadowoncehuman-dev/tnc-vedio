@@ -252,12 +252,30 @@ body {
   color: hsl(var(--foreground));
   margin: 0;
   padding: 0;
-  overflow-x: hidden;
   min-height: 100vh;
+  overflow-wrap: anywhere;
 }
 
-html, body, #root {
+html,
+body,
+#root {
+  width: 100%;
+  min-width: 0;
   min-height: 100%;
+}
+
+html,
+body,
+#root,
+.winter-season {
+  overflow-x: clip;
+}
+
+img,
+video,
+iframe,
+canvas {
+  max-width: 100%;
 }
 
 body:has(.fullscreen-active) {

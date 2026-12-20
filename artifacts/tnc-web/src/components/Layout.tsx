@@ -32,6 +32,7 @@ const navItems: NavItem[] = [
   { path: "/leaderboard", label: "Leaderboard", icon: Trophy },
   { path: "/courses", label: "Courses", icon: BookOpen },
 ];
+const mobileNavItems = navItems.filter(({ path }) => ["/", "/videos", "/courses", "/enotes", "/quiz"].includes(path));
 
 const BASE = import.meta.env.BASE_URL?.replace(/\/$/, "") ?? "";
 const DARK_MODE_KEY = "tnc-dark-mode";
@@ -154,11 +155,11 @@ export default function Layout({ children }: LayoutProps) {
   return (
     <div className="winter-season min-h-screen flex flex-col" style={{ backgroundColor: "hsl(var(--background))" }}>
       {/* Desktop Top Nav */}
-      <header className="sticky top-0 z-50 hidden border-b border-white/10 bg-[hsl(var(--primary))] shadow-lg md:block">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between h-16">
+      <header className="sticky top-0 z-50 hidden border-b border-white/10 bg-[hsl(var(--primary))] shadow-lg 2xl:block">
+        <div className="mx-auto max-w-[1600px] px-4 sm:px-6 2xl:px-4">
+          <div className="flex min-h-16 flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2">
             {/* Logo */}
-            <Link href="/" className="flex items-center gap-3 group">
+            <Link href="/" className="flex shrink-0 items-center gap-3 group">
               <span className="winter-brand-mark" aria-hidden="true">
                 <img src={`${BASE}/logo.svg`} alt="" className="winter-brand-logo" />
                 <Snowflake size={13} className="winter-brand-snow" />
@@ -170,10 +171,10 @@ export default function Layout({ children }: LayoutProps) {
             </Link>
 
             {/* Nav links */}
-            <nav className="flex items-center gap-1">
+            <nav className="flex min-w-0 flex-wrap items-center justify-center gap-0">
               {navItems.map(({ path, label, icon: Icon, external }) => {
                 const active = !external && (location === path || (path !== "/" && location.startsWith(path)));
-                const baseClass = `flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-all ${
+                const baseClass = `flex items-center gap-2 px-2 py-2 rounded-lg text-sm font-medium transition-all ${
                   active ? "bg-white/20 text-white" : "text-white/80 hover:text-white hover:bg-white/10"
                 }`;
                 if (external) {
@@ -182,6 +183,8 @@ export default function Layout({ children }: LayoutProps) {
                       key={path}
                       onClick={() => openExternalLink(external)}
                       className={baseClass}
+                      aria-label={label}
+                      title={label}
                       data-testid={`nav-${label.toLowerCase()}`}
                     >
                       <Icon size={16} />
@@ -190,7 +193,7 @@ export default function Layout({ children }: LayoutProps) {
                   );
                 }
                 return (
-                  <Link key={path} href={path} className={baseClass} data-testid={`nav-${label.toLowerCase()}`}>
+                  <Link key={path} href={path} className={baseClass} aria-label={label} title={label} data-testid={`nav-${label.toLowerCase()}`}>
                     <Icon size={16} />
                     {label}
                   </Link>
@@ -199,7 +202,7 @@ export default function Layout({ children }: LayoutProps) {
             </nav>
 
             {/* Admin link */}
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={toggleDarkMode}
@@ -270,7 +273,7 @@ export default function Layout({ children }: LayoutProps) {
       </header>
 
       {/* Mobile Top Bar */}
-      <header className="sticky top-0 z-50 border-b border-white/10 bg-[hsl(var(--primary))] shadow-lg md:hidden">
+      <header className="sticky top-0 z-50 border-b border-white/10 bg-[hsl(var(--primary))] shadow-lg 2xl:hidden">
         <div className="flex items-center justify-between h-14 px-4">
           <Link href="/" className="flex items-center gap-2">
             <span className="winter-brand-mark winter-brand-mark--mobile" aria-hidden="true">
@@ -455,10 +458,11 @@ export default function Layout({ children }: LayoutProps) {
       )}
 
       {/* Mobile Bottom Tabs */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t shadow-lg z-40 flex overflow-x-auto" style={{ backgroundColor: "hsl(var(--card))" }}>
-        {navItems.map(({ path, label, icon: Icon, external }) => {
+      <nav className="2xl:hidden fixed inset-x-0 bottom-0 z-40 flex w-full border-t bg-white shadow-lg" style={{ backgroundColor: "hsl(var(--card))" }} aria-label="Primary navigation">
+        {mobileNavItems.map(({ path, label, icon: Icon, external }) => {
           const active = !external && (location === path || (path !== "/" && location.startsWith(path)));
-          const baseClass = `flex-1 min-w-[64px] flex flex-col items-center justify-center py-2 text-xs font-medium transition-colors ${
+          const baseClass = "flex min-w-0 flex-1 flex-col items-center justify-center py-2 text-xs font-medium transition-colors";
+          const activeClass = `${
             active ? "text-blue-600" : "text-gray-500"
           }`;
           if (external) {
@@ -466,7 +470,7 @@ export default function Layout({ children }: LayoutProps) {
               <button
                 key={path}
                 onClick={() => openExternalLink(external)}
-                className={baseClass}
+                className={`${baseClass} ${activeClass}`}
                 data-testid={`tab-${label.toLowerCase()}`}
               >
                 <Brain size={20} strokeWidth={1.8} />
@@ -478,7 +482,7 @@ export default function Layout({ children }: LayoutProps) {
             <Link
               key={path}
               href={path}
-              className={baseClass}
+              className={`${baseClass} ${activeClass}`}
               data-testid={`tab-${label.toLowerCase()}`}
             >
               <Icon size={20} strokeWidth={active ? 2.5 : 1.8} />
@@ -489,7 +493,7 @@ export default function Layout({ children }: LayoutProps) {
       </nav>
 
       {/* Bottom padding for mobile tabs */}
-      <div className="md:hidden h-16" />
+      <div className="2xl:hidden h-16" />
     </div>
   );
 }

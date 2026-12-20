@@ -123,7 +123,7 @@ export default function SubjectDetailPage() {
 
       <div className="sticky top-16 z-30 border-b bg-white">
         <div className="mx-auto flex max-w-4xl flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex gap-1 overflow-x-auto">
+          <div className="flex flex-wrap gap-1">
             {([
               ["all", "All"],
               ["video", "Videos"],

@@ -62,7 +62,7 @@ export default function QuizPage() {
 
       {/* Stats bar */}
       <div className="bg-white border-b">
-        <div className="max-w-5xl mx-auto px-4 py-3 flex items-center gap-6 text-sm text-gray-500 overflow-x-auto">
+        <div className="max-w-5xl mx-auto flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 text-sm text-gray-500">
           <div className="flex items-center gap-2 shrink-0">
             <TrendingUp size={15} className="text-blue-500" />
             <span><strong className="text-gray-900">{total.toLocaleString()}</strong> tests</span>

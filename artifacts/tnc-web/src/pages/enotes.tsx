@@ -418,6 +418,13 @@ export default function EnotesPage() {
       const params = new URLSearchParams({ courseId });
       if (subjectId) params.set("subjectId", subjectId);
       const file = await customFetch<Blob>(`/api/admin/enotes/download?${params}`, { responseType: "blob" });
+      if (file.size <= 22) {
+        throw new Error("The ZIP did not contain any PDFs. Please try again or contact support.");
+      }
+      const signature = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+      if (signature[0] !== 0x50 || signature[1] !== 0x4b || signature[2] !== 0x03 || signature[3] !== 0x04) {
+        throw new Error("The server did not return a valid PDF ZIP.");
+      }
       const objectUrl = URL.createObjectURL(file);
       const link = document.createElement("a");
       link.href = objectUrl;

@@ -136,7 +136,32 @@ function StudentsDirectory() {
       )}
 
       {students.length > 0 && (
-        <div className="overflow-x-auto">
+        <>
+          <div className="space-y-3 lg:hidden">
+            {students.map((student) => (
+              <article key={student.id} className="rounded-xl border border-gray-200 bg-white p-4">
+                <div className="flex min-w-0 items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="break-words font-semibold text-gray-900">{student.name}</p>
+                    <p className="break-all text-xs text-gray-400">{student.id}</p>
+                  </div>
+                  <span className="shrink-0 rounded bg-gray-100 px-2 py-1 text-xs font-medium capitalize text-gray-700">{student.source}</span>
+                </div>
+                <dl className="mt-3 grid min-w-0 gap-2 sm:grid-cols-2">
+                  {Object.entries(student.details).filter(([, value]) => value !== null && value !== "").map(([key, value]) => (
+                    <div key={key} className="min-w-0">
+                      <dt className="text-[11px] font-medium capitalize text-gray-500">{key.replaceAll("_", " ")}</dt>
+                      <dd className="break-words text-xs text-gray-800">{displayAdminValue(value)}</dd>
+                    </div>
+                  ))}
+                </dl>
+                <p className="mt-3 border-t border-gray-100 pt-2 text-xs text-gray-600">
+                  Last active: {student.activityAt ? new Date(student.activityAt).toLocaleString() : "-"}
+                </p>
+              </article>
+            ))}
+          </div>
+          <div className="hidden overflow-x-auto lg:block">
           <table className="w-full text-left text-sm">
             <thead><tr className="border-b text-xs uppercase tracking-wide text-gray-400"><th className="py-2 pr-4">User</th><th className="py-2 pr-4">Source</th><th className="py-2 pr-4">Available user data</th><th className="py-2">Last active</th></tr></thead>
             <tbody>
@@ -159,7 +184,8 @@ function StudentsDirectory() {
               ))}
             </tbody>
           </table>
-        </div>
+          </div>
+        </>
       )}
 
       {data && data.total > 0 && (

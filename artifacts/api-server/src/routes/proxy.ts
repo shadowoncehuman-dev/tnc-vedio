@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { ZipArchive } from "archiver";
-import { Readable } from "node:stream";
+import { once } from "node:events";
 import { logger } from "../lib/logger";
 import { getCachedFirebaseVideoUrl, isFirebaseConfigured, isUserAuthConfigured, isServiceAccountConfigured, signInWithEmailPassword, streamFirebaseVideo } from "../lib/firebase-rest";
 import { authenticateAppUser, createAppUser, findAppUser, listAppUsers } from "../lib/app-user-store";
@@ -1010,6 +1010,10 @@ router.get("/admin/enotes/download", async (req: Request, res: Response): Promis
     }
 
     const archive = new ZipArchive({ zlib: { level: 6 } });
+    let entriesWritten = 0;
+    archive.on("entry", () => {
+      entriesWritten += 1;
+    });
     archive.on("error", (error: Error) => {
       logger.error({ err: error, courseId, subjectId }, "Failed to create e-notes ZIP");
       if (res.headersSent) res.destroy(error);
@@ -1042,15 +1046,24 @@ router.get("/admin/enotes/download", async (req: Request, res: Response): Promis
           if (!response.ok || !response.body) {
             throw new Error(`PDF download failed with status ${response.status} for note ${session.rowId}`);
           }
+          const pdf = Buffer.from(await response.arrayBuffer());
+          if (!pdf.length) {
+            throw new Error(`PDF download was empty for note ${session.rowId}`);
+          }
 
           const noteName = safeZipPathSegment(String(session.title || ""), "note", 100);
           const noteId = safeZipPathSegment(String(session.rowId), "note", 80);
           const subjectName = safeZipPathSegment(String(session.subjectName || ""), "subject", 80);
           const attachment = urls.length > 1 ? `-${index + 1}` : "";
-          archive.append(Readable.fromWeb(response.body), {
+          const entryWritten = once(archive, "entry");
+          archive.append(pdf, {
             name: `${subjectName}/${noteName}-${noteId}${attachment}.pdf`,
           });
+          await entryWritten;
         }
+      }
+      if (entriesWritten === 0) {
+        throw new Error("No PDF files were added to the ZIP");
       }
       await archive.finalize();
     } catch (error) {

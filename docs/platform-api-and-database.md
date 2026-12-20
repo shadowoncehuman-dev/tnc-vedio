@@ -108,6 +108,12 @@ The response includes:
 
 `POST /api/promo/toggle` and `POST /api/promo/extend` require the admin token and manage the temporary free-content period.
 
+#### Site-admin e-notes export
+
+`GET /api/admin/enotes/download?courseId=COURSE_ROW_ID`
+
+Returns a ZIP containing every downloadable PDF in the batch, organized by subject. Add `subjectId=SUBJECT_ROW_ID` to export only that subject. This endpoint requires a signed-in site-admin or super-admin Supabase session; the legacy `x-admin-token` does not grant access.
+
 ### Bot administration
 
 These routes use the bot admin token and operate on Telegram bot users:

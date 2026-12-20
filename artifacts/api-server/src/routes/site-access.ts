@@ -284,7 +284,7 @@ export async function requireApprovedSiteUser(req: Request, res: Response, next:
   }
 }
 
-async function requireAdmin(req: Request, res: Response, minimumRole: "admin" | "super_admin" = "admin"): Promise<SiteIdentity | null> {
+export async function requireAdmin(req: Request, res: Response, minimumRole: "admin" | "super_admin" = "admin"): Promise<SiteIdentity | null> {
   try {
     const identity = await getSiteIdentity(req);
     const role = identity ? await getSiteAdminRole(identity) : null;

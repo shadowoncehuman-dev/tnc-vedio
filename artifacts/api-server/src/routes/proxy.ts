@@ -1,4 +1,6 @@
 import { Router, type Request, type Response } from "express";
+import { ZipArchive } from "archiver";
+import { Readable } from "node:stream";
 import { logger } from "../lib/logger";
 import { getCachedFirebaseVideoUrl, isFirebaseConfigured, isUserAuthConfigured, isServiceAccountConfigured, signInWithEmailPassword, streamFirebaseVideo } from "../lib/firebase-rest";
 import { authenticateAppUser, createAppUser, findAppUser, listAppUsers } from "../lib/app-user-store";
@@ -6,7 +8,7 @@ import { getStats as getBotStats } from "../lib/user-store";
 import { invalidateAdminDirectoryCache, listAdminDirectoryUsers } from "../lib/admin-directory";
 import { TncApiError, TncLoginRequiredError, getSharedTncSessionStatus, loginSharedTncStudent, resetTncDeviceAndLogin, tncOptionalAuthRequest, tncProtectedRequest, tncPublicRequest } from "../lib/tnc-session";
 import { getCourseCatalog } from "../lib/course-catalog";
-import { requireApprovedSiteUser, requireBatchAccess, getBatchAccessForRequest } from "./site-access";
+import { requireApprovedSiteUser, requireBatchAccess, getBatchAccessForRequest, requireAdmin as requireSiteAdmin } from "./site-access";
 
 const router = Router();
 
@@ -959,6 +961,108 @@ router.get("/notes", requireApprovedSiteUser, async (req: Request, res: Response
     if (sendTncLoginRequired(res, err)) return;
     logger.error({ err }, "Failed to fetch notes");
     res.status(500).json({ error: "Failed to fetch notes" });
+  }
+});
+
+function safeZipPathSegment(value: string, fallback: string, maxLength: number): string {
+  return value
+    .replace(/[\u0000-\u001f<>:"/\\|?*]+/g, "-")
+    .replace(/^\.+|\.+$/g, "")
+    .slice(0, maxLength) || fallback;
+}
+
+router.get("/admin/enotes/download", async (req: Request, res: Response): Promise<void> => {
+  if (!await requireSiteAdmin(req, res)) return;
+
+  const courseId = typeof req.query.courseId === "string" ? req.query.courseId.trim() : "";
+  const subjectId = typeof req.query.subjectId === "string" ? req.query.subjectId.trim() : "";
+  if (!courseId || (req.query.subjectId !== undefined && !subjectId)) {
+    res.status(400).json({ error: "A courseId and valid subjectId are required" });
+    return;
+  }
+
+  try {
+    const { subjectData, contentData } = await loadCourseContent(courseId);
+    const subjects = subjectData.map((row) => ({
+      rowId: String(row.row_id ?? "").trim(),
+      name: String(recordJson(row.json)._na ?? "").trim(),
+    })).filter((subject) => subject.rowId && subject.name);
+    const sessions = contentData
+      .map((row) => {
+        const session = parseChapter(row);
+        const subject = resolveChapterSubject(row, subjects);
+        return {
+          ...session,
+          subjectId: subject?.rowId ?? session.subjectId,
+          subjectName: subject?.name ?? deriveSubject(session.title).name,
+        };
+      })
+      .filter((session) => session.pdfUrl || session.pdfUrls.length > 0)
+      .filter((session) => !subjectId || session.subjectId === subjectId);
+
+    if (subjectId && !sessions.length) {
+      res.status(404).json({ error: "No PDF notes found for this subject" });
+      return;
+    }
+    if (!sessions.length) {
+      res.status(404).json({ error: "No PDF notes found for this batch" });
+      return;
+    }
+
+    const archive = new ZipArchive({ zlib: { level: 6 } });
+    archive.on("error", (error: Error) => {
+      logger.error({ err: error, courseId, subjectId }, "Failed to create e-notes ZIP");
+      if (res.headersSent) res.destroy(error);
+      else res.status(500).json({ error: "Failed to create e-notes ZIP" });
+    });
+
+    const downloadName = `enotes-${safeZipPathSegment(courseId, "batch", 100)}${subjectId ? `-${safeZipPathSegment(subjectId, "subject", 80)}` : ""}.zip`;
+    res.setHeader("Content-Type", "application/zip");
+    res.setHeader("Content-Disposition", `attachment; filename="${downloadName}"`);
+    res.setHeader("Cache-Control", "private, no-store");
+    archive.pipe(res);
+
+    try {
+      for (const session of sessions) {
+        const urls = session.pdfUrls.length ? session.pdfUrls : session.pdfUrl ? [session.pdfUrl] : [];
+        for (let index = 0; index < urls.length; index += 1) {
+          const proxyUrl = new URL(urls[index], CRM_BASE);
+          const externalUrl = proxyUrl.searchParams.get("url");
+          const pdfPath = proxyUrl.searchParams.get("path");
+          const targetUrl = externalUrl
+            ? new URL(externalUrl)
+            : pdfPath
+              ? new URL(pdfPath.replace(/^\/+/, ""), `${CRM_BASE}/`)
+              : null;
+          if (!targetUrl || !["http:", "https:"].includes(targetUrl.protocol)) {
+            throw new Error(`Invalid PDF URL for note ${session.rowId}`);
+          }
+
+          const response = await fetch(targetUrl, { signal: AbortSignal.timeout(30_000) });
+          if (!response.ok || !response.body) {
+            throw new Error(`PDF download failed with status ${response.status} for note ${session.rowId}`);
+          }
+
+          const noteName = safeZipPathSegment(String(session.title || ""), "note", 100);
+          const noteId = safeZipPathSegment(String(session.rowId), "note", 80);
+          const subjectName = safeZipPathSegment(String(session.subjectName || ""), "subject", 80);
+          const attachment = urls.length > 1 ? `-${index + 1}` : "";
+          archive.append(Readable.fromWeb(response.body), {
+            name: `${subjectName}/${noteName}-${noteId}${attachment}.pdf`,
+          });
+        }
+      }
+      await archive.finalize();
+    } catch (error) {
+      archive.abort();
+      logger.error({ err: error, courseId, subjectId }, "Failed to download e-notes PDFs");
+      if (res.headersSent) res.destroy(error instanceof Error ? error : undefined);
+      else res.status(502).json({ error: "Could not download all PDFs for this ZIP" });
+    }
+  } catch (err) {
+    if (sendTncLoginRequired(res, err)) return;
+    logger.error({ err, courseId, subjectId }, "Failed to prepare e-notes ZIP");
+    res.status(500).json({ error: "Failed to prepare e-notes ZIP" });
   }
 });
 

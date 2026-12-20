@@ -9,13 +9,14 @@ import { customFetch } from "@/lib/api-client";
 import { useQuery } from "@tanstack/react-query";
 import {
   FileText, Lock, Search, BookOpen, ChevronRight, ChevronDown,
-  ArrowLeft, ArrowRight, Loader2, BookMarked,
+  ArrowLeft, ArrowRight, Loader2, BookMarked, Download, ExternalLink,
 } from "lucide-react";
 import Layout from "@/components/Layout";
 import { useSeo } from "@/lib/seo";
 import { getUser } from "@/lib/auth";
 import { motion, AnimatePresence } from "framer-motion";
 import { BATCH_THUMBNAIL_URL } from "@/lib/course-media";
+import { useSiteAuth } from "@/components/SiteAuthProvider";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface NoteSession {
@@ -86,10 +87,16 @@ function CourseNoteRow({
   course,
   isUnlocked,
   search,
+  isAdmin,
+  downloadTarget,
+  onDownload,
 }: {
   course: { rowId: string; name: string; description?: string; imageUrl?: string | null };
   isUnlocked: boolean;
   search: string;
+  isAdmin: boolean;
+  downloadTarget: string | null;
+  onDownload: (courseId: string, subjectId?: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [selectedSubjectId, setSelectedSubjectId] = useState<string | null>(null);
@@ -109,57 +116,71 @@ function CourseNoteRow({
       className="bg-white rounded-2xl border border-gray-100 overflow-hidden hover:shadow-md transition-all"
     >
       {/* Header row — always visible */}
-      <button
-        className="w-full flex items-center gap-4 p-4 text-left"
-        onClick={() => setOpen((o) => !o)}
-        data-testid={`btn-expand-course-${course.rowId}`}
-      >
-        <div
-          className={`w-12 h-14 rounded-xl flex items-center justify-center flex-shrink-0 ${
-            isUnlocked ? "bg-red-50" : "bg-gray-100"
-          }`}
+      <div className="flex items-center gap-2 p-2 sm:p-0">
+        <button
+          className="flex-1 min-w-0 flex items-center gap-4 p-2 sm:p-4 text-left"
+          onClick={() => setOpen((o) => !o)}
+          data-testid={`btn-expand-course-${course.rowId}`}
         >
-          <img
-            src={BATCH_THUMBNAIL_URL}
-            alt={course.name}
-            className="w-full h-full object-cover rounded-xl"
-          />
-        </div>
+          <div
+            className={`w-12 h-14 rounded-xl flex items-center justify-center flex-shrink-0 ${
+              isUnlocked ? "bg-red-50" : "bg-gray-100"
+            }`}
+          >
+            <img
+              src={BATCH_THUMBNAIL_URL}
+              alt={course.name}
+              className="w-full h-full object-cover rounded-xl"
+            />
+          </div>
 
-        <div className="flex-1 min-w-0">
-          <p className="font-semibold text-sm text-gray-900 truncate">{course.name}</p>
-          {course.description && course.description !== "Description" && (
-            <p className="text-xs text-gray-400 truncate mt-0.5">{course.description}</p>
-          )}
-          <div className="flex items-center gap-2 mt-1">
-            <span
-              className={`flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${
-                isUnlocked ? "bg-green-100 text-green-700" : "bg-gray-100 text-gray-500"
-              }`}
-            >
-              {isUnlocked ? "Unlocked" : <><Lock size={9} /> Locked</>}
-            </span>
-            <span className="text-[10px] text-gray-400 flex items-center gap-1">
-              <BookOpen size={10} /> Course Notes
+          <div className="flex-1 min-w-0">
+            <p className="font-semibold text-sm text-gray-900 truncate">{course.name}</p>
+            {course.description && course.description !== "Description" && (
+              <p className="text-xs text-gray-400 truncate mt-0.5">{course.description}</p>
+            )}
+            <div className="flex items-center gap-2 mt-1">
+              <span
+                className={`flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${
+                  isUnlocked ? "bg-green-100 text-green-700" : "bg-gray-100 text-gray-500"
+                }`}
+              >
+                {isUnlocked ? "Unlocked" : <><Lock size={9} /> Locked</>}
+              </span>
+              <span className="text-[10px] text-gray-400 flex items-center gap-1">
+                <BookOpen size={10} /> Course Notes
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 flex-shrink-0">
+            {!isUnlocked && (
+              <Link
+                href="/buy"
+                onClick={(e) => e.stopPropagation()}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-600 text-xs font-semibold hover:bg-amber-100 transition-colors"
+              >
+                <Lock size={11} /> Unlock
+              </Link>
+            )}
+            <span className={`transition-transform duration-200 ${open ? "rotate-180" : ""}`}>
+              <ChevronDown size={18} className="text-gray-400" />
             </span>
           </div>
-        </div>
-
-        <div className="flex items-center gap-2 flex-shrink-0">
-          {!isUnlocked && (
-            <Link
-              href="/buy"
-              onClick={(e) => e.stopPropagation()}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-600 text-xs font-semibold hover:bg-amber-100 transition-colors"
-            >
-              <Lock size={11} /> Unlock
-            </Link>
-          )}
-          <span className={`transition-transform duration-200 ${open ? "rotate-180" : ""}`}>
-            <ChevronDown size={18} className="text-gray-400" />
-          </span>
-        </div>
-      </button>
+        </button>
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => onDownload(course.rowId)}
+            disabled={downloadTarget !== null}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-red-200 px-2.5 py-2 text-[11px] font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50 sm:mr-3"
+            aria-label={`Download all PDFs for ${course.name} as a ZIP`}
+          >
+            {downloadTarget === `${course.rowId}:batch` ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+            <span className="hidden sm:inline">Batch ZIP</span>
+          </button>
+        )}
+      </div>
 
       {/* Expanded PDF list */}
       <AnimatePresence>
@@ -178,7 +199,20 @@ function CourseNoteRow({
               </div>
             ) : selectedSubjectId ? (
               <>
-                <button type="button" onClick={() => setSelectedSubjectId(null)} className="inline-flex items-center gap-2 px-4 py-3 text-xs font-semibold text-blue-700 hover:text-blue-900"><ArrowLeft size={14} /> All subjects</button>
+                <div className="flex items-center justify-between gap-3">
+                  <button type="button" onClick={() => setSelectedSubjectId(null)} className="inline-flex items-center gap-2 px-4 py-3 text-xs font-semibold text-blue-700 hover:text-blue-900"><ArrowLeft size={14} /> All subjects</button>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => onDownload(course.rowId, selectedSubjectId)}
+                      disabled={downloadTarget !== null}
+                      className="mr-4 inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
+                    >
+                      {downloadTarget === `${course.rowId}:${selectedSubjectId}` ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+                      Download subject ZIP
+                    </button>
+                  )}
+                </div>
                 {subjectNotes.length === 0 ? (
                   <div className="py-8 text-center text-gray-400 text-sm"><FileText size={32} className="mx-auto text-gray-200 mb-2" />No PDF notes found for this subject</div>
                 ) : (
@@ -357,7 +391,10 @@ export default function EnotesPage() {
     path: "/enotes",
   });
   const user = getUser();
+  const { access } = useSiteAuth();
   const [search, setSearch] = useState("");
+  const [downloadTarget, setDownloadTarget] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState("");
 
   const { data: courses, isLoading } = useNoteCourses();
   const { data: promo } = useGetPromoStatus();
@@ -372,6 +409,29 @@ export default function EnotesPage() {
 
   const isUnlocked = (courseRowId: string | null) =>
     Boolean(promo?.enabled || (courseRowId && purchasedIds.has(courseRowId)));
+
+  async function downloadNotesZip(courseId: string, subjectId?: string) {
+    const target = `${courseId}:${subjectId ?? "batch"}`;
+    setDownloadTarget(target);
+    setDownloadError("");
+    try {
+      const params = new URLSearchParams({ courseId });
+      if (subjectId) params.set("subjectId", subjectId);
+      const file = await customFetch<Blob>(`/api/admin/enotes/download?${params}`, { responseType: "blob" });
+      const objectUrl = URL.createObjectURL(file);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = `enotes-${courseId}${subjectId ? `-${subjectId}` : ""}.zip`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch (cause) {
+      setDownloadError(cause instanceof Error ? cause.message : "Could not download e-notes ZIP.");
+    } finally {
+      setDownloadTarget(null);
+    }
+  }
 
   const filtered = courseList.filter((c) =>
     c.name.toLowerCase().includes(search.toLowerCase()),
@@ -418,6 +478,7 @@ export default function EnotesPage() {
         <p className="text-xs text-gray-400 mb-5 font-medium uppercase tracking-wide">
           Choose a course, then a subject, to view its PDF notes
         </p>
+        {downloadError && <p className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{downloadError}</p>}
 
         {isLoading ? (
           <div className="space-y-3">
@@ -436,6 +497,9 @@ export default function EnotesPage() {
                 course={course}
                 isUnlocked={isUnlocked(course.rowId)}
                 search={search}
+                isAdmin={Boolean(access?.isAdmin)}
+                downloadTarget={downloadTarget}
+                onDownload={(courseId, subjectId) => void downloadNotesZip(courseId, subjectId)}
               />
             ))}
           </div>
